@@ -1,11 +1,14 @@
 {
   "expo": {
     "name": "SoloLevelingGym",
-    "slug": "SoloLevelingGym",
+    "slug": "sololevelinggym",
+    "scheme": "sololevelinggym",
     "version": "1.5.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "jsEngine": "hermes",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
@@ -16,6 +19,8 @@
       "bundleIdentifier": "com.chakradharxd.SoloLevelingGym"
     },
     "android": {
+      "allowBackup": false,
+      "edgeToEdgeEnabled": true,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -40,11 +45,31 @@
       "package": "com.chakradharxd.SoloLevelingGym"
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
     },
     "plugins": [
+      "expo-localization",
       "expo-font",
       "expo-audio",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/app-icon-android-adaptive-foreground.png",
+          "imageWidth": 300,
+          "resizeMode": "contain",
+          "backgroundColor": "#040405"
+        }
+      ],
+      [
+        "react-native-edge-to-edge",
+        {
+          "android": {
+            "parentTheme": "Light",
+            "enforceNavigationBarContrast": false
+          }
+        }
+      ],
       [
         "expo-notifications",
         {
@@ -74,7 +99,6 @@
       "./plugins/withNetworkSecurityConfig",
       "./plugins/withAndroidSplits",
       "expo-sharing",
-      "expo-router",
       [
         "expo-location",
         {
@@ -87,6 +111,14 @@
         }
       ],
       "react-native-health-connect"
-    ]
+    ],
+    "experiments": {
+      "tsconfigPaths": true
+    },
+    "extra": {
+      "ignite": {
+        "version": "current"
+      }
+    }
   }
 }
