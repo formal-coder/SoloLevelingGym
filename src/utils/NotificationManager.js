@@ -334,7 +334,7 @@ class NotificationManager {
             ongoing: true,
             autoCancel: false,
             smallIcon: 'notification_icon',
-            color: '#8b9bb4',
+            color: '#cba153',
             showTimestamp: false,
           },
         },

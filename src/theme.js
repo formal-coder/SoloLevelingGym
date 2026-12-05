@@ -13,9 +13,9 @@ export const DARK_COLORS = {
   primaryDark: '#8888a0',
   primaryGlow: 'rgba(232, 232, 240, 0.1)',
 
-  accent: '#8b9bb4', // Minimal neutral brushed steel-slate
-  accentDark: '#3b4758',
-  accentGlow: 'rgba(139, 155, 180, 0.14)',
+  accent: '#cba153', // CRED-like gold/copper accent
+  accentDark: '#8e6b2c',
+  accentGlow: 'rgba(203, 161, 83, 0.15)',
 
   // Text
   textPrimary: '#f4f4f5',
@@ -63,9 +63,9 @@ export const LIGHT_COLORS = {
   primaryDark: '#475569',
   primaryGlow: 'rgba(15, 23, 42, 0.08)',
 
-  accent: '#475569',
-  accentDark: '#1e293b',
-  accentGlow: 'rgba(71, 85, 105, 0.12)',
+  accent: '#9a6f20',
+  accentDark: '#6e4e14',
+  accentGlow: 'rgba(154, 111, 32, 0.12)',
 
   // Text
   textPrimary: '#0f172a',
