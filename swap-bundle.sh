@@ -89,7 +89,7 @@ fi
 
 # --- 3. UNPACK BASE APK ---
 echo "3. Unpacking base APK..."
-apktool d -f "$BASE_APK" -o "$UNPACKED_DIR" >/dev/null
+apktool d -s -f "$BASE_APK" -o "$UNPACKED_DIR" >/dev/null
 
 # --- 4. SWAP BUNDLE & ASSETS ---
 echo "4. Swapping bundle and assets..."

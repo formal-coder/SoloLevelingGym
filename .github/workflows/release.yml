@@ -71,8 +71,11 @@ jobs:
       - name: Install apktool for bundle swap
         if: steps.base-apk-cache.outputs.cache-hit == 'true' && inputs.force_rebuild != true
         run: |
-          sudo apt-get update
-          sudo apt-get install -y apktool
+          sudo mkdir -p /usr/local/bin
+          sudo curl -fsSL https://raw.githubusercontent.com/iBotPeaches/Apktool/v3.0.1/scripts/linux/apktool -o /usr/local/bin/apktool
+          sudo curl -fsSL https://github.com/iBotPeaches/Apktool/releases/download/v3.0.1/apktool_3.0.1.jar -o /usr/local/bin/apktool.jar
+          sudo chmod +x /usr/local/bin/apktool
+          apktool --version
 
       - name: Swap JS bundle into cached APK
         if: steps.base-apk-cache.outputs.cache-hit == 'true' && inputs.force_rebuild != true
