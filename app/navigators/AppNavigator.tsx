@@ -1,66 +1,177 @@
-/**
- * The app navigator (formerly "AppNavigator" and "MainNavigator") is used for the primary
- * navigation flows of your app.
- * Generally speaking, it will contain an auth flow (registration, login, forgot password)
- * and a "main" flow which the user will use once logged in.
- */
-import { NavigationContainer } from "@react-navigation/native"
+import { useCallback, useEffect } from "react"
+import * as Notifications from "expo-notifications"
+import { NavigationContainer, NavigationProp, useNavigation } from "@react-navigation/native"
 import { createNativeStackNavigator } from "@react-navigation/native-stack"
 
 import Config from "@/config"
-import { useAuth } from "@/context/AuthContext" // @demo remove-current-line
+import { AlertModalScreen } from "@/screens/AlertModalScreen"
 import { ErrorBoundary } from "@/screens/ErrorScreen/ErrorBoundary"
-import { LoginScreen } from "@/screens/LoginScreen" // @demo remove-current-line
-import { WelcomeScreen } from "@/screens/WelcomeScreen"
 import { useAppTheme } from "@/theme/context"
 
-import { DemoNavigator } from "./DemoNavigator" // @demo remove-current-line
-import type { AppStackParamList, NavigationProps } from "./navigationTypes"
+import { MainTabNavigator } from "./MainTabNavigator"
+import type { AppStackParamList, MainTabParamList, NavigationProps } from "./navigationTypes"
 import { navigationRef, useBackButtonHandler } from "./navigationUtilities"
+import Overlays from "../../src/components/navigation/Overlays"
+import HealthConnectScreen from "../../src/screens/HealthConnectScreen"
+import StretchingScreen from "../../src/screens/StretchingScreen"
+import WeightHistoryScreen from "../../src/screens/WeightHistoryScreen"
+import { usePlayer } from "../../src/store/PlayerContext"
+import { applyThemeMode, COLORS } from "../../src/theme"
+import { subscribeToNavigationAlerts } from "../../src/utils/navigationAlerts"
 
-/**
- * This is a list of all the route names that will exit the app if the back button
- * is pressed while in that screen. Only affects Android.
- */
 const exitRoutes = Config.exitRoutes
 
-// Documentation: https://reactnavigation.org/docs/stack-navigator/
 const Stack = createNativeStackNavigator<AppStackParamList>()
 
+type NotificationTarget =
+  { screen: "Stretching" | "WeightHistory" } | { screen: "MainTabs"; tab: keyof MainTabParamList }
+
+function resolveRouteFromData(data?: Record<string, any>): NotificationTarget | null {
+  if (!data) return null
+  if (data.screen) {
+    if (data.screen === "Stretching" || data.screen === "WeightHistory") {
+      return { screen: data.screen }
+    }
+    const tabScreens: (keyof MainTabParamList)[] = [
+      "Profile",
+      "Quests",
+      "Dungeons",
+      "Workout",
+      "History",
+    ]
+    if (tabScreens.includes(data.screen)) {
+      return { screen: "MainTabs", tab: data.screen }
+    }
+    return null
+  }
+  if (data.isRest) return { screen: "MainTabs", tab: "Workout" }
+
+  switch (data.type) {
+    case "gym-arrival":
+      return { screen: "MainTabs", tab: "Workout" }
+    case "water":
+    case "food":
+    case "sleep":
+    case "mental":
+    case "walking":
+      return { screen: "MainTabs", tab: "Profile" }
+    default:
+      return null
+  }
+}
+
+function NavigationEventBridge() {
+  const navigation = useNavigation<NavigationProp<AppStackParamList>>()
+
+  const handleNotificationResponse = useCallback(
+    (response: Notifications.NotificationResponse) => {
+      const data = response?.notification?.request?.content?.data as Record<string, any> | undefined
+      const target = resolveRouteFromData(data)
+      if (!target) return
+      if (target.screen === "MainTabs") {
+        navigation.navigate("MainTabs", { screen: target.tab })
+      } else {
+        navigation.navigate(target.screen)
+      }
+    },
+    [navigation],
+  )
+
+  useEffect(() => {
+    Notifications.getLastNotificationResponseAsync().then((response) => {
+      if (response) handleNotificationResponse(response)
+    })
+
+    const subscription = Notifications.addNotificationResponseReceivedListener(
+      handleNotificationResponse,
+    )
+    return () => subscription.remove()
+  }, [handleNotificationResponse])
+
+  useEffect(() => {
+    return subscribeToNavigationAlerts((id: string) => {
+      navigation.navigate("AlertModal", { id })
+    })
+  }, [navigation])
+
+  return null
+}
+
 const AppStack = () => {
-  // @demo remove-block-start
-  const { isAuthenticated } = useAuth()
-  // @demo remove-block-end
-  const {
-    theme: { colors },
-  } = useAppTheme()
+  const { settings, resolvedTheme } = usePlayer() as any
+  const animationsEnabled = settings?.animationsEnabled ?? true
+  const themeMode = resolvedTheme ?? (settings?.themeMode === "light" ? "light" : "dark")
+  applyThemeMode(themeMode)
 
   return (
     <Stack.Navigator
       screenOptions={{
         headerShown: false,
-        navigationBarColor: colors.background,
+        animation: animationsEnabled ? "default" : "none",
+        navigationBarColor: COLORS.background,
         contentStyle: {
-          backgroundColor: colors.background,
+          backgroundColor: COLORS.background,
         },
       }}
-      initialRouteName={isAuthenticated ? "Welcome" : "Login"} // @demo remove-current-line
+      initialRouteName="MainTabs"
     >
-      {/* @demo remove-block-start */}
-      {isAuthenticated ? (
-        <>
-          {/* @demo remove-block-end */}
-          <Stack.Screen name="Welcome" component={WelcomeScreen} />
-          {/* @demo remove-block-start */}
-          <Stack.Screen name="Demo" component={DemoNavigator} />
-        </>
-      ) : (
-        <>
-          <Stack.Screen name="Login" component={LoginScreen} />
-        </>
-      )}
-      {/* @demo remove-block-end */}
-      {/** 🔥 Your screens go here */}
+      <Stack.Screen name="MainTabs" component={MainTabNavigator} />
+      <Stack.Screen
+        name="AlertModal"
+        component={AlertModalScreen}
+        options={{
+          headerShown: false,
+          presentation: "transparentModal",
+          animation: "none",
+          contentStyle: { backgroundColor: "transparent" },
+          gestureEnabled: false,
+        }}
+      />
+      <Stack.Screen
+        name="Stretching"
+        component={StretchingScreen}
+        options={{
+          headerShown: true,
+          title: "STRETCH TIMER",
+          presentation: "modal",
+          animation: animationsEnabled ? "slide_from_bottom" : "none",
+          gestureEnabled: true,
+          fullScreenGestureEnabled: true,
+          headerStyle: { backgroundColor: COLORS.background },
+          headerTintColor: COLORS.textPrimary,
+          headerShadowVisible: false,
+        }}
+      />
+      <Stack.Screen
+        name="WeightHistory"
+        component={WeightHistoryScreen}
+        options={{
+          headerShown: true,
+          title: "WEIGHT HISTORY",
+          presentation: "modal",
+          animation: animationsEnabled ? "slide_from_bottom" : "none",
+          gestureEnabled: true,
+          fullScreenGestureEnabled: true,
+          headerStyle: { backgroundColor: COLORS.background },
+          headerTintColor: COLORS.textPrimary,
+          headerShadowVisible: false,
+        }}
+      />
+      <Stack.Screen
+        name="HealthConnect"
+        component={HealthConnectScreen}
+        options={{
+          headerShown: true,
+          title: "HEALTH CONNECT",
+          presentation: "modal",
+          animation: animationsEnabled ? "slide_from_bottom" : "none",
+          gestureEnabled: true,
+          fullScreenGestureEnabled: true,
+          headerStyle: { backgroundColor: COLORS.background },
+          headerTintColor: COLORS.textPrimary,
+          headerShadowVisible: false,
+        }}
+      />
       {/* IGNITE_GENERATOR_ANCHOR_APP_STACK_SCREENS */}
     </Stack.Navigator>
   )
@@ -75,6 +186,8 @@ export const AppNavigator = (props: NavigationProps) => {
     <NavigationContainer ref={navigationRef} theme={navigationTheme} {...props}>
       <ErrorBoundary catchErrors={Config.catchErrors}>
         <AppStack />
+        <NavigationEventBridge />
+        <Overlays />
       </ErrorBoundary>
     </NavigationContainer>
   )

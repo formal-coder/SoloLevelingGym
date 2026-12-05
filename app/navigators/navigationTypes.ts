@@ -7,7 +7,14 @@ import {
 } from "@react-navigation/native"
 import { NativeStackScreenProps } from "@react-navigation/native-stack"
 
-// Demo Tab Navigator types
+export type MainTabParamList = {
+  Profile: undefined
+  Quests: undefined
+  Dungeons: undefined
+  Workout: undefined
+  History: undefined
+}
+
 export type DemoTabParamList = {
   DemoCommunity: undefined
   DemoShowroom: { queryIndex?: string; itemIndex?: string }
@@ -15,18 +22,26 @@ export type DemoTabParamList = {
   DemoPodcastList: undefined
 }
 
-// App Stack Navigator types
 export type AppStackParamList = {
+  MainTabs: NavigatorScreenParams<MainTabParamList>
+  Stretching: undefined
+  WeightHistory: undefined
+  HealthConnect: undefined
+  AlertModal: { id: string }
   Welcome: undefined
   Login: undefined
   Demo: NavigatorScreenParams<DemoTabParamList>
-  // 🔥 Your screens go here
   // IGNITE_GENERATOR_ANCHOR_APP_STACK_PARAM_LIST
 }
 
 export type AppStackScreenProps<T extends keyof AppStackParamList> = NativeStackScreenProps<
   AppStackParamList,
   T
+>
+
+export type MainTabScreenProps<T extends keyof MainTabParamList> = CompositeScreenProps<
+  BottomTabScreenProps<MainTabParamList, T>,
+  AppStackScreenProps<keyof AppStackParamList>
 >
 
 export type DemoTabScreenProps<T extends keyof DemoTabParamList> = CompositeScreenProps<
