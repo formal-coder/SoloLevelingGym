@@ -60,7 +60,7 @@ export default function DailyQuestsScreen() {
             <View style={styles.progressBar}>
               <View style={[styles.progressFill, { width: `${progress * 100}%` }]}>
                 <LinearGradient
-                  colors={allCompleted ? ['#00c853', '#00e676'] : [COLORS.primaryDark, COLORS.primary]}
+                  colors={allCompleted ? [COLORS.successDark, COLORS.success] : [COLORS.accentDark, COLORS.accent]}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
                   style={{ flex: 1 }}

@@ -1,3 +1,3 @@
-import { createMMKV } from 'react-native-mmkv';
+import { MMKV } from 'react-native-mmkv';
 
-export const storage = createMMKV({ id: 'solo-leveling-gym' });
+export const storage = new MMKV({ id: 'solo-leveling-gym' });

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useNavigation } from '@react-navigation/native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { COLORS, FONTS, FONT_SIZES, SPACING, BORDER_RADIUS, SHADOWS } from '../theme';
 import { usePlayer } from '../store/PlayerContext';
@@ -12,9 +12,9 @@ import WeightChart from '../components/WeightChart';
 
 // Colour per measurement metric — must match WeightLogModal
 const METRIC_COLORS = {
-  bicep: '#7c91ff',
-  chest: '#ff7c7c',
-  belly: '#7cffb8',
+  bicep: COLORS.accent,
+  chest: COLORS.primary,
+  belly: COLORS.warning,
 };
 
 const METRIC_ICONS = {
@@ -43,7 +43,7 @@ function formatDate(dateStr) {
 }
 
 export default function WeightHistoryScreen() {
-  const router = useRouter();
+  const navigation = useNavigation();
   const { weightHistory, measurementsHistory, settings } = usePlayer();
   const styles = useShapeStyles(makeStyles);
   const [activeTab, setActiveTab] = useState(TAB_WEIGHT);
@@ -222,7 +222,7 @@ export default function WeightHistoryScreen() {
 
         <TouchableOpacity
           style={styles.backButton}
-          onPress={() => router.back()}
+          onPress={() => navigation.goBack()}
         >
           <LinearGradient
             colors={[COLORS.surfaceLight, COLORS.surface]}

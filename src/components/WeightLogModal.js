@@ -25,9 +25,9 @@ const TAB_MEASUREMENTS = 'measurements';
 
 // ─── Measurement fields definition ───────────────────────────────────────────
 const MEASUREMENT_FIELDS = [
-  { key: 'bicep',  label: 'Bicep',  icon: 'arm-flex',        color: '#7c91ff', placeholder: '0.0' },
-  { key: 'chest',  label: 'Chest',  icon: 'human-handsup',   color: '#ff7c7c', placeholder: '0.0' },
-  { key: 'belly',  label: 'Belly / Waist', icon: 'human',    color: '#7cffb8', placeholder: '0.0' },
+  { key: 'bicep',  label: 'Bicep',  icon: 'arm-flex',        color: COLORS.accent, placeholder: '0.0' },
+  { key: 'chest',  label: 'Chest',  icon: 'human-handsup',   color: COLORS.primary, placeholder: '0.0' },
+  { key: 'belly',  label: 'Belly / Waist', icon: 'human',    color: COLORS.warning, placeholder: '0.0' },
 ];
 
 // ─── Shared date selector ─────────────────────────────────────────────────────

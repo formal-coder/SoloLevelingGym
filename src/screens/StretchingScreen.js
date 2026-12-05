@@ -12,7 +12,7 @@ import {
 import { useKeepAwake } from 'expo-keep-awake';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useNavigation } from '@react-navigation/native';
 import Svg, { Circle as SvgCircle, Defs, LinearGradient as SvgGradient, Stop } from 'react-native-svg';
 import Animated, {
   useSharedValue,
@@ -41,7 +41,7 @@ const CIRCLE_STROKE = 6;
 const REST_BETWEEN_STRETCHES = 5; // seconds
 
 export default function StretchingScreen() {
-  const router = useRouter();
+  const navigation = useNavigation();
   useKeepAwake(); // Prevent screen from sleeping during stretching
   const { settings } = usePlayer();
   const animationsEnabled = settings?.animationsEnabled ?? true;
@@ -520,7 +520,7 @@ export default function StretchingScreen() {
 
               <TouchableOpacity
                 style={styles.backButton}
-                onPress={() => router.back()}
+                onPress={() => navigation.goBack()}
               >
                 <Text style={styles.backText}>Back to Dungeons</Text>
               </TouchableOpacity>

@@ -1,8 +1,10 @@
 import { useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import PlayerContext from '../store/PlayerContext';
+import { applyThemeMode } from '../theme';
 import { subscribeShapeScale, getShapeScale, setShapeMode } from './shapeScale';
 
 const DEFAULT_SHAPE_MODE = 'rounded';
+const DEFAULT_THEME_MODE = 'dark';
 
 /**
  * Returns a `StyleSheet.create` replacement that bakes in the active corner
@@ -26,6 +28,7 @@ export default function useShapeStyles(makeStyles) {
   'use no memo';
   const context = useContext(PlayerContext);
   const mode = context?.settings?.shapeMode ?? DEFAULT_SHAPE_MODE;
+  const themeMode = context?.resolvedTheme ?? (context?.settings?.themeMode === 'light' ? 'light' : DEFAULT_THEME_MODE);
 
   // Drive the shared scale store toward the target mode.
   // First call after app start snaps (no animation); subsequent calls animate.
@@ -38,7 +41,10 @@ export default function useShapeStyles(makeStyles) {
 
   // Subscribe to the animatable scale. The store publishes a new object on
   // each frame; useSyncExternalStore re-renders the component and useMemo
-  // rebuilds styles with the updated radii.
+  // rebuilds styles with the updated radii and active theme colors.
   const scale = useSyncExternalStore(subscribeShapeScale, getShapeScale);
-  return useMemo(() => makeStyles(), [makeStyles, scale]);
+  return useMemo(() => {
+    applyThemeMode(themeMode);
+    return makeStyles();
+  }, [makeStyles, scale, themeMode]);
 }

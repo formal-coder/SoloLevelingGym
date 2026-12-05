@@ -82,7 +82,7 @@ const StreakMilestoneOverlay = ({ data, onDismiss }) => {
                 count={12}
                 radius={80}
                 duration={1100}
-                colors={[COLORS.warning, COLORS.accent, '#ff8a3d']}
+                colors={[COLORS.warning, COLORS.accent, COLORS.accentDark]}
               />
             )}
           </View>

@@ -6,7 +6,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useKeepAwake } from 'expo-keep-awake';
-import { useRouter } from 'expo-router';
+import { useNavigation } from '@react-navigation/native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -704,7 +704,7 @@ const makeAddStyles = () => StyleSheet.create({
 // ─── Empty Workout State — floating sword icon ────────────────────────────────
 function EmptyWorkoutState() {
   const styles = useShapeStyles(makeStyles);
-  const router = useRouter();
+  const navigation = useNavigation();
   const floatY = useSharedValue(0);
 
   useEffect(() => {
@@ -736,7 +736,7 @@ function EmptyWorkoutState() {
       <Text style={styles.emptySubtitle}>Select a dungeon to start your training</Text>
       <TouchableOpacity
         style={styles.goButton}
-        onPress={() => router.push('/(tabs)/dungeons')}
+        onPress={() => navigation.navigate('Dungeons')}
         activeOpacity={0.85}
       >
         <LinearGradient
@@ -753,7 +753,7 @@ function EmptyWorkoutState() {
 
 // ─── Main WorkoutScreen ───────────────────────────────────────────────────────
 export default function WorkoutScreen() {
-  const router = useRouter();
+  const navigation = useNavigation();
   // Opt out of React Compiler — beta hoists activeWorkout.exercises past the
   // null guard below, crashing on initial render when no workout is active.
   'use no memo';
@@ -1028,7 +1028,7 @@ export default function WorkoutScreen() {
     NotificationManager.cancelRestNotification();
     NotificationManager.cancelWorkoutNotification();
     finishWorkout();
-    router.push('/(tabs)');
+    navigation.navigate('Profile');
   };
 
   const handleCancel = () => {
@@ -1055,7 +1055,7 @@ export default function WorkoutScreen() {
             NotificationManager.cancelRestNotification();
             NotificationManager.cancelWorkoutNotification();
             cancelWorkout();
-            router.push('/(tabs)/dungeons');
+            navigation.navigate('Dungeons');
           },
         },
       ]
@@ -1109,7 +1109,7 @@ export default function WorkoutScreen() {
             <View style={styles.progressBar}>
               <View style={[styles.progressFill, { width: totalSets > 0 ? `${(totalSetsCompleted / totalSets) * 100}%` : '0%' }]}>
                 <LinearGradient
-                  colors={[COLORS.accentDark, COLORS.accent]}
+                  colors={[COLORS.successDark, COLORS.success]}
                   start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
                   style={{ flex: 1 }}
                 />
@@ -1237,7 +1237,7 @@ export default function WorkoutScreen() {
         <View style={styles.actions}>
           <TouchableOpacity style={styles.finishButton} onPress={handleFinish}>
             <LinearGradient
-              colors={['#00c853', '#00e676']}
+              colors={[COLORS.successDark, COLORS.success]}
               start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
               style={styles.actionGradient}
             >
@@ -1248,7 +1248,7 @@ export default function WorkoutScreen() {
 
           <TouchableOpacity
             style={styles.stretchButton}
-            onPress={() => router.push('/stretching')}
+            onPress={() => navigation.navigate('Stretching')}
           >
             <View style={styles.stretchButtonInner}>
               <MaterialCommunityIcons name="yoga" size={18} color={COLORS.accent} />

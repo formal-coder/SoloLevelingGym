@@ -13,7 +13,7 @@ import { RANK_TITLES } from '../utils/leveling';
 import { getDungeonFromLastWeek } from '../utils/suggestions';
 import { usePlayer } from '../store/PlayerContext';
 import useShapeStyles from '../utils/useShapeStyles';
-import { useRouter } from 'expo-router';
+import { useNavigation } from '@react-navigation/native';
 
 // Components
 import RankBadge from './RankBadge';
@@ -28,7 +28,7 @@ const { width, height } = Dimensions.get('window');
  */
 
 const LevelUpOverlay = ({ data, onDismiss }) => {
-  const router = useRouter();
+  const navigation = useNavigation();
   const { settings, workoutHistory } = usePlayer();
   const animationsEnabled = settings?.animationsEnabled ?? true;
   const styles = useShapeStyles(makeStyles);
@@ -42,7 +42,7 @@ const LevelUpOverlay = ({ data, onDismiss }) => {
 
   const handleGoToSuggestion = () => {
     onDismiss();
-    router.push('/(tabs)/dungeons');
+    navigation.navigate('MainTabs', { screen: 'Dungeons' });
   };
 
   const overlayOpacity = useRef(new Animated.Value(animationsEnabled ? 0 : 1)).current;

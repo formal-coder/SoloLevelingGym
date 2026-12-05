@@ -103,7 +103,7 @@ function XPBarChart({ workoutHistory }) {
       {/* Header */}
       <View style={chartStyles.headerRow}>
         <View style={chartStyles.headerLeft}>
-          <MaterialCommunityIcons name="chart-bar" size={14} color="#6b3fa0" />
+          <MaterialCommunityIcons name="chart-bar" size={14} color={COLORS.accent} />
           <Text style={chartStyles.title}>XP PER DAY</Text>
         </View>
         <View style={chartStyles.headerRight}>
@@ -122,8 +122,8 @@ function XPBarChart({ workoutHistory }) {
         >
           <Defs>
             <SvgGradient id="barGrad" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor="#9b6fd4" stopOpacity="1" />
-              <Stop offset="100%" stopColor="#6b3fa0" stopOpacity="0.7" />
+              <Stop offset="0%" stopColor={COLORS.accent} stopOpacity="1" />
+              <Stop offset="100%" stopColor={COLORS.accentDark} stopOpacity="0.7" />
             </SvgGradient>
             <SvgGradient id="barGradToday" x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0%" stopColor={COLORS.accent} stopOpacity="1" />
@@ -236,7 +236,7 @@ const makeChartStyles = () => StyleSheet.create({
     fontFamily: FONTS.heading,
     fontSize: FONT_SIZES.sm,
     fontWeight: '700',
-    color: '#9b6fd4',
+    color: COLORS.accent,
   },
   svgWrap: {
     height: BAR_CHART_HEIGHT,
@@ -274,7 +274,7 @@ const makeChartStyles = () => StyleSheet.create({
     fontFamily: FONTS.heading,
     fontSize: FONT_SIZES.md,
     fontWeight: '700',
-    color: '#9b6fd4',
+    color: COLORS.accent,
   },
   footerUnit: {
     fontSize: FONT_SIZES.xs,
@@ -670,9 +670,9 @@ export default function HistoryScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* Header */}
-      <SystemPanel glowColor="#6b3fa0">
+      <SystemPanel glowColor={COLORS.accentDark}>
         <View style={styles.header}>
-          <MaterialCommunityIcons name="ghost" size={22} color="#6b3fa0" />
+          <MaterialCommunityIcons name="ghost" size={22} color={COLORS.accent} />
           <Text style={styles.headerTitle}>SHADOW ARMY</Text>
         </View>
         <Text style={styles.headerSub}>Your conquered dungeons and battle records</Text>
@@ -747,7 +747,7 @@ const makeStyles = () => StyleSheet.create({
     fontFamily: FONTS.heading,
     fontSize: FONT_SIZES.xl,
     fontWeight: '700',
-    color: '#6b3fa0',
+    color: COLORS.accent,
     letterSpacing: 3,
   },
   headerSub: {

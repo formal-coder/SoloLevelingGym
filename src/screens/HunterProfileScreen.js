@@ -3,7 +3,7 @@ import { View, Text, ScrollView, StyleSheet, Dimensions, TouchableOpacity, Switc
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, withDelay, Easing } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useNavigation } from '@react-navigation/native';
 import { COLORS, STAT_COLORS, STAT_LABELS, STAT_DESCRIPTIONS, RANK_COLORS, FONTS, FONT_SIZES, SPACING, BORDER_RADIUS, SHADOWS, GRADIENTS } from '../theme';
 import { usePlayer } from '../store/PlayerContext';
 import useShapeStyles from '../utils/useShapeStyles';
@@ -39,7 +39,7 @@ import {
 const { width } = Dimensions.get('window');
 
 export default function HunterProfileScreen() {
-  const router = useRouter();
+  const navigation = useNavigation();
   const {
     playerName, level, xp, rank, stats,
     totalWorkouts, currentStreak, bestStreak, weightHistory, measurementsHistory,
@@ -434,7 +434,7 @@ export default function HunterProfileScreen() {
 
               <TouchableOpacity
                 style={styles.weightHistoryBtn}
-                onPress={() => router.push('/weight-history')}
+                onPress={() => navigation.navigate('WeightHistory')}
               >
                 <View style={styles.weightHistoryBtnInner}>
                   <MaterialCommunityIcons name="history" size={18} color={COLORS.textSecondary} />
@@ -447,403 +447,49 @@ export default function HunterProfileScreen() {
       </LinearGradient>
 
       {/* ── Daily Status (Health Connect) ───────────────────────────── */}
-      <SystemPanel glowColor={COLORS.info} style={styles.dailyStatusPanel}>
-        <View style={styles.dailyStatusHeaderRow}>
-          <View style={styles.dailyStatusTitleGroup}>
-            <View style={styles.dailyStatusTitleLine}>
-              <MaterialCommunityIcons name="heart-pulse" size={18} color={COLORS.info} />
-              <Text style={styles.dailyStatusHeading}>DAILY STATUS</Text>
-            </View>
-            <Text style={styles.dailyStatusSubHeading}>Synced with Health Connect</Text>
-          </View>
-          {hcStatus === 'ready' && (
-            <TouchableOpacity onPress={() => loadHcData(true)} style={styles.dailyStatusRefreshBtn}>
-              <MaterialCommunityIcons name="refresh" size={18} color={COLORS.textMuted} />
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {(hcStatus === 'idle' || hcStatus === 'unavailable' || hcStatus === 'error') && (
-          <View style={styles.hcConnectRow}>
-            {hcStatus === 'unavailable' && (
-              <Text style={styles.hcStatusText}>Health Connect not available on this device.</Text>
-            )}
-            {hcStatus === 'error' && (
-              <Text style={styles.hcStatusText}>Could not load health data. Check permissions.</Text>
-            )}
-            <TouchableOpacity style={styles.hcConnectBtn} onPress={handleConnectHealth}>
-              <MaterialCommunityIcons name="link-variant" size={16} color={COLORS.background} />
-              <Text style={styles.hcConnectBtnText}>Connect Health Data</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {hcStatus === 'loading' && (
-          <Text style={styles.hcStatusText}>Loading health data…</Text>
-        )}
-
-        {hcStatus === 'ready' && hcData && (
-          <View style={styles.dailyStatusBody}>
-            {/* 1. Compact 2-column Grid (prioritized at-a-glance status) */}
-            <View style={styles.compactGrid}>
-              <View style={styles.compactRow}>
-                {/* Steps */}
-                <View style={styles.compactCell}>
-                  <View style={styles.compactCellHeader}>
-                    <MaterialCommunityIcons name="walk" size={16} color={COLORS.info} />
-                    <Text style={styles.compactCellLabel}>STEPS</Text>
-                  </View>
-                  <Text style={styles.compactCellValue}>
-                    {hcData.steps?.count != null ? hcData.steps.count.toLocaleString() : 'No data'}
-                  </Text>
-                  <Text style={styles.compactCellSub}>
-                    {!hasPerm('Steps')
-                      ? 'Permission needed'
-                      : hcData.steps?.count != null
-                      ? `${Math.round((hcData.steps.count / DEFAULT_DAILY_STEP_TARGET) * 100)}% target`
-                      : 'No step data'}
-                  </Text>
-                </View>
-
-                {/* Heart Rate */}
-                <View style={styles.compactCell}>
-                  <View style={styles.compactCellHeader}>
-                    <MaterialCommunityIcons name="heart-pulse" size={16} color={COLORS.danger} />
-                    <Text style={styles.compactCellLabel}>HEART RATE</Text>
-                  </View>
-                  <Text style={styles.compactCellValue}>
-                    {hcData.heartRate?.latest != null ? `${hcData.heartRate.latest} bpm` : 'No reading'}
-                  </Text>
-                  <Text style={styles.compactCellSub}>
-                    {!hasPerm('HeartRate')
-                      ? 'Permission needed'
-                      : hcData.heartRate?.latest != null
-                      ? 'Latest HR'
-                      : 'No recent reading'}
-                  </Text>
-                </View>
+      {/* ── Health Connect Entry Card ─────────────────────────────────────── */}
+      <TouchableOpacity
+        onPress={() => navigation.navigate('HealthConnect')}
+        activeOpacity={0.8}
+      >
+        <SystemPanel glowColor={COLORS.accent} style={styles.dailyStatusPanel}>
+          <View style={styles.dailyStatusHeaderRow}>
+            <View style={styles.dailyStatusTitleGroup}>
+              <View style={styles.dailyStatusTitleLine}>
+                <MaterialCommunityIcons name="heart-pulse" size={18} color={COLORS.accent} />
+                <Text style={styles.dailyStatusHeading}>HEALTH CONNECT</Text>
               </View>
-
-              <View style={styles.compactRow}>
-                {/* Sleep */}
-                <View style={styles.compactCell}>
-                  <View style={styles.compactCellHeader}>
-                    <MaterialCommunityIcons name="moon-waning-crescent" size={16} color={COLORS.accent} />
-                    <Text style={styles.compactCellLabel}>SLEEP</Text>
-                  </View>
-                  <Text style={styles.compactCellValue}>
-                    {hcData.sleep?.totalMinutes != null
-                      ? formatDurationHoursMinutes(hcData.sleep.totalMinutes)
-                      : 'No data'}
-                  </Text>
-                  <Text style={styles.compactCellSub}>
-                    {!hasPerm('SleepSession')
-                      ? 'Permission needed'
-                      : hcData.sleep?.totalMinutes != null
-                      ? (hcData.sleep.sessionsCount > 1 ? `${hcData.sleep.sessionsCount} sessions` : 'Last night')
-                      : 'No sleep data'}
-                  </Text>
-                </View>
-
-                {/* Active Energy */}
-                <View style={styles.compactCell}>
-                  <View style={styles.compactCellHeader}>
-                    <MaterialCommunityIcons name="fire" size={16} color={COLORS.warning} />
-                    <Text style={styles.compactCellLabel}>ACTIVE</Text>
-                  </View>
-                  <Text style={styles.compactCellValue}>
-                    {hcData.calories?.calories != null
-                      ? `${Math.round(hcData.calories.calories)} kcal`
-                      : 'No data'}
-                  </Text>
-                  <Text style={styles.compactCellSub}>
-                    {!hasPerm('ActiveCaloriesBurned')
-                      ? 'Permission needed'
-                      : hcData.calories?.calories != null
-                      ? 'Active energy'
-                      : 'No active data'}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Exercise Bar */}
-              <View style={styles.compactExerciseBar}>
-                <View style={styles.compactExerciseLeft}>
-                  <MaterialCommunityIcons name="dumbbell" size={18} color={COLORS.success} />
-                  <View style={styles.compactExerciseTextGroup}>
-                    <Text style={styles.compactExerciseTitle}>
-                      {!hasPerm('ExerciseSession')
-                        ? 'Exercise permission required'
-                        : hcData.exercise?.hasRecords
-                        ? `${hcData.exercise.totalMinutes} min exercise`
-                        : 'No workout recorded today'}
-                    </Text>
-                    <Text style={styles.compactExerciseSub}>
-                      {hcData.exercise?.hasRecords
-                        ? `${hcData.exercise.sessionsCount} workout${hcData.exercise.sessionsCount > 1 ? 's' : ''}${hcData.exercise.latest ? ` • ${hcData.exercise.latest.name}` : ''}`
-                        : 'Tracked via Health Connect'}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            </View>
-
-            {/* Expand / Collapse Details Toggle */}
-            <TouchableOpacity
-              style={styles.detailsToggleBtn}
-              onPress={() => setIsHcExpanded(prev => !prev)}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.detailsToggleText}>
-                {isHcExpanded ? 'COLLAPSE DETAILS' : 'VIEW DETAILS'}
+              <Text style={styles.dailyStatusSubHeading}>
+                {hcStatus === 'ready' && hasAnyHcData
+                  ? [
+                      hcData?.steps?.count != null ? `${hcData.steps.count.toLocaleString()} steps` : null,
+                      hcData?.heartRate?.latest != null ? `${hcData.heartRate.latest} bpm` : null,
+                      hcData?.sleep?.totalMinutes != null
+                        ? `${formatDurationHoursMinutes(hcData.sleep.totalMinutes)} sleep`
+                        : null,
+                      hcData?.calories?.calories != null
+                        ? `${Math.round(hcData.calories.calories)} kcal`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join('  •  ')
+                  : 'Tap to view & sync daily health metrics'}
               </Text>
-              <MaterialCommunityIcons
-                name={isHcExpanded ? 'chevron-up' : 'chevron-down'}
-                size={16}
-                color={COLORS.info}
-              />
-            </TouchableOpacity>
-
-            {/* Progressive Detail: Expanded Cards */}
-            {isHcExpanded && (
-              <View style={styles.expandedCardsContainer}>
-                {/* Steps Detail Card */}
-                <View style={styles.metricCard}>
-                  <View style={styles.metricCardHeader}>
-                    <View style={styles.metricCardTitleGroup}>
-                      <MaterialCommunityIcons name="walk" size={18} color={COLORS.info} />
-                      <Text style={styles.metricCardTitle}>STEPS</Text>
-                    </View>
-                    {hcData.steps?.lastUpdated ? (
-                      <Text style={styles.metricFreshness}>
-                        Updated • {formatTimeAgo(hcData.steps.lastUpdated)}
-                      </Text>
-                    ) : null}
-                  </View>
-
-                  {!hasPerm('Steps') ? (
-                    <Text style={styles.permRequiredText}>Steps permission required</Text>
-                  ) : hcData.steps?.count == null ? (
-                    <Text style={styles.metricNoDataText}>No step data</Text>
-                  ) : (
-                    <View style={styles.metricCardBody}>
-                      <View style={styles.metricMainRow}>
-                        <Text style={styles.metricPrimaryNumber}>
-                          {hcData.steps.count.toLocaleString()}
-                        </Text>
-                        <Text style={styles.metricTargetPercent}>
-                          {Math.round((hcData.steps.count / DEFAULT_DAILY_STEP_TARGET) * 100)}% of 10k target
-                        </Text>
-                      </View>
-                      <View style={styles.progressBarTrack}>
-                        <View
-                          style={[
-                            styles.progressBarFill,
-                            {
-                              width: `${Math.min(100, Math.round((hcData.steps.count / DEFAULT_DAILY_STEP_TARGET) * 100))}%`,
-                            },
-                          ]}
-                        />
-                      </View>
-                      <Text
-                        style={[
-                          styles.metricTargetRemaining,
-                          hcData.steps.count >= DEFAULT_DAILY_STEP_TARGET && styles.metricTargetReached,
-                        ]}
-                      >
-                        {hcData.steps.count >= DEFAULT_DAILY_STEP_TARGET
-                          ? 'Daily target reached'
-                          : `${(DEFAULT_DAILY_STEP_TARGET - hcData.steps.count).toLocaleString()} steps to target`}
-                      </Text>
-                    </View>
-                  )}
-                </View>
-
-                {/* Heart Rate Detail Card */}
-                <View style={styles.metricCard}>
-                  <View style={styles.metricCardHeader}>
-                    <View style={styles.metricCardTitleGroup}>
-                      <MaterialCommunityIcons name="heart-pulse" size={18} color={COLORS.danger} />
-                      <Text style={styles.metricCardTitle}>HEART RATE</Text>
-                    </View>
-                    {hcData.heartRate?.latestTime ? (
-                      <Text style={styles.metricFreshness}>
-                        Last reading • {formatTimeAgo(hcData.heartRate.latestTime)}
-                      </Text>
-                    ) : null}
-                  </View>
-
-                  {!hasPerm('HeartRate') ? (
-                    <Text style={styles.permRequiredText}>Heart rate permission required</Text>
-                  ) : hcData.heartRate?.latest == null ? (
-                    <Text style={styles.metricNoDataText}>No heart rate data</Text>
-                  ) : (
-                    <View style={styles.metricCardBody}>
-                      <View style={styles.hrMainRow}>
-                        <View style={styles.hrLatestGroup}>
-                          <Text style={styles.metricSubLabel}>Latest</Text>
-                          <Text style={styles.metricPrimaryNumber}>
-                            {hcData.heartRate.latest} <Text style={styles.metricUnit}>bpm</Text>
-                          </Text>
-                        </View>
-                        {hcData.heartRate.count > 1 ? (
-                          <View style={styles.hrStatsGroup}>
-                            <View style={styles.hrStatItem}>
-                              <Text style={styles.metricSubLabel}>Today</Text>
-                              <Text style={styles.metricSubValue}>
-                                {hcData.heartRate.min}–{hcData.heartRate.max} bpm
-                              </Text>
-                            </View>
-                            <View style={styles.hrStatItem}>
-                              <Text style={styles.metricSubLabel}>Average</Text>
-                              <Text style={styles.metricSubValue}>
-                                {hcData.heartRate.avg} bpm
-                              </Text>
-                            </View>
-                          </View>
-                        ) : (
-                          <Text style={styles.metricSecondaryDetail}>Single reading recorded today</Text>
-                        )}
-                      </View>
-                    </View>
-                  )}
-                </View>
-
-                {/* Sleep Detail Card */}
-                <View style={styles.metricCard}>
-                  <View style={styles.metricCardHeader}>
-                    <View style={styles.metricCardTitleGroup}>
-                      <MaterialCommunityIcons name="moon-waning-crescent" size={18} color={COLORS.accent} />
-                      <Text style={styles.metricCardTitle}>SLEEP</Text>
-                    </View>
-                    {hcData.sleep?.lastUpdated ? (
-                      <Text style={styles.metricFreshness}>
-                        Sleep synced • {formatTime(hcData.sleep.lastUpdated)}
-                      </Text>
-                    ) : null}
-                  </View>
-
-                  {!hasPerm('SleepSession') ? (
-                    <Text style={styles.permRequiredText}>Sleep permission required</Text>
-                  ) : hcData.sleep?.totalMinutes == null ? (
-                    <Text style={styles.metricNoDataText}>No sleep data</Text>
-                  ) : (
-                    <View style={styles.metricCardBody}>
-                      <Text style={styles.metricPrimaryNumber}>
-                        {formatDurationHoursMinutes(hcData.sleep.totalMinutes)}
-                      </Text>
-                      <View style={styles.sleepSpanRow}>
-                        {hcData.sleep.startTime && hcData.sleep.endTime ? (
-                          <Text style={styles.sleepSpanText}>
-                            {formatTime(hcData.sleep.startTime)} → {formatTime(hcData.sleep.endTime)}
-                          </Text>
-                        ) : null}
-                        <Text style={styles.sleepSessionsCount}>
-                          {hcData.sleep.sessionsCount} sleep session{hcData.sleep.sessionsCount > 1 ? 's' : ''}
-                        </Text>
-                      </View>
-                      {hcData.sleep.stages ? (
-                        <View style={styles.sleepStagesRow}>
-                          {hcData.sleep.stages.deepMin > 0 ? (
-                            <Text style={styles.sleepStagePill}>Deep {formatDurationHoursMinutes(hcData.sleep.stages.deepMin)}</Text>
-                          ) : null}
-                          {hcData.sleep.stages.lightMin > 0 ? (
-                            <Text style={styles.sleepStagePill}>Light {formatDurationHoursMinutes(hcData.sleep.stages.lightMin)}</Text>
-                          ) : null}
-                          {hcData.sleep.stages.remMin > 0 ? (
-                            <Text style={styles.sleepStagePill}>REM {formatDurationHoursMinutes(hcData.sleep.stages.remMin)}</Text>
-                          ) : null}
-                          {hcData.sleep.stages.awakeMin > 0 ? (
-                            <Text style={styles.sleepStagePill}>Awake {formatDurationHoursMinutes(hcData.sleep.stages.awakeMin)}</Text>
-                          ) : null}
-                        </View>
-                      ) : null}
-                    </View>
-                  )}
-                </View>
-
-                {/* Exercise Detail Card */}
-                <View style={styles.metricCard}>
-                  <View style={styles.metricCardHeader}>
-                    <View style={styles.metricCardTitleGroup}>
-                      <MaterialCommunityIcons name="dumbbell" size={18} color={COLORS.success} />
-                      <Text style={styles.metricCardTitle}>EXERCISE</Text>
-                    </View>
-                    {hcData.exercise?.latest?.startTime ? (
-                      <Text style={styles.metricFreshness}>
-                        Latest • {formatTime(hcData.exercise.latest.startTime)}
-                      </Text>
-                    ) : null}
-                  </View>
-
-                  {!hasPerm('ExerciseSession') ? (
-                    <Text style={styles.permRequiredText}>Exercise permission required</Text>
-                  ) : !hcData.exercise?.hasRecords ? (
-                    <Text style={styles.metricNoDataText}>No workout recorded today</Text>
-                  ) : (
-                    <View style={styles.metricCardBody}>
-                      <View style={styles.exerciseTopRow}>
-                        <Text style={styles.metricPrimaryNumber}>
-                          {hcData.exercise.totalMinutes} min today
-                        </Text>
-                        <Text style={styles.exerciseSessionsBadge}>
-                          {hcData.exercise.sessionsCount} workout{hcData.exercise.sessionsCount > 1 ? 's' : ''}
-                        </Text>
-                      </View>
-                      {hcData.exercise.latest ? (
-                        <View style={styles.exerciseLatestCard}>
-                          <Text style={styles.exerciseLatestName}>{hcData.exercise.latest.name}</Text>
-                          <Text style={styles.exerciseLatestTime}>
-                            {hcData.exercise.latest.durationMinutes} min • {formatTime(hcData.exercise.latest.startTime)} – {formatTime(hcData.exercise.latest.endTime)}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  )}
-                </View>
-
-                {/* Active Energy Detail Card */}
-                <View style={styles.metricCard}>
-                  <View style={styles.metricCardHeader}>
-                    <View style={styles.metricCardTitleGroup}>
-                      <MaterialCommunityIcons name="fire" size={18} color={COLORS.warning} />
-                      <Text style={styles.metricCardTitle}>ACTIVE ENERGY</Text>
-                    </View>
-                    {hcData.calories?.lastUpdated ? (
-                      <Text style={styles.metricFreshness}>
-                        Updated • {formatTimeAgo(hcData.calories.lastUpdated)}
-                      </Text>
-                    ) : null}
-                  </View>
-
-                  {!hasPerm('ActiveCaloriesBurned') ? (
-                    <Text style={styles.permRequiredText}>Active calories permission required</Text>
-                  ) : hcData.calories?.calories == null ? (
-                    <Text style={styles.metricNoDataText}>No active energy data</Text>
-                  ) : (
-                    <View style={styles.metricCardBody}>
-                      <Text style={styles.metricPrimaryNumber}>
-                        {Math.round(hcData.calories.calories)} <Text style={styles.metricUnit}>kcal today</Text>
-                      </Text>
-                      <Text style={styles.metricSubLabel}>Movement & exercise</Text>
-                    </View>
-                  )}
-                </View>
-              </View>
-            )}
+            </View>
+            <MaterialCommunityIcons name="chevron-right" size={20} color={COLORS.accent} />
           </View>
-        )}
-      </SystemPanel>
+        </SystemPanel>
+      </TouchableOpacity>
 
       {/* ── Primary Workout Action ────────────────────────────────────────── */}
       <View style={styles.primaryWorkoutContainer}>
         <TouchableOpacity
           style={styles.primaryWorkoutBtn}
-          onPress={() => router.push(activeWorkout ? '/(tabs)/workout' : '/(tabs)/dungeons')}
+          onPress={() => navigation.navigate(activeWorkout ? 'Workout' : 'Dungeons')}
           activeOpacity={0.8}
         >
           <LinearGradient
-            colors={activeWorkout ? [COLORS.danger, COLORS.accentDark] : [COLORS.accentDark, COLORS.accent]}
+            colors={activeWorkout ? [COLORS.dangerDark, COLORS.danger] : [COLORS.accentDark, COLORS.accent]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
             style={styles.primaryWorkoutGradient}
@@ -938,9 +584,9 @@ export default function HunterProfileScreen() {
 
         {(() => {
           const METRICS = [
-            { key: 'bicep', label: 'Bicep', icon: 'arm-flex', color: '#7c91ff' },
-            { key: 'chest', label: 'Chest', icon: 'human-handsup', color: '#ff7c7c' },
-            { key: 'belly', label: 'Belly', icon: 'human', color: '#7cffb8' },
+            { key: 'bicep', label: 'Bicep', icon: 'arm-flex', color: COLORS.accent },
+            { key: 'chest', label: 'Chest', icon: 'human-handsup', color: COLORS.primary },
+            { key: 'belly', label: 'Belly', icon: 'human', color: COLORS.warning },
           ];
           const latest = (measurementsHistory || [])[0];
           return (
@@ -1145,6 +791,37 @@ export default function HunterProfileScreen() {
 
           <View style={styles.settingRow}>
             <View style={styles.settingInfo}>
+              <MaterialCommunityIcons name="theme-light-dark" size={20} color={COLORS.accent} />
+              <View style={styles.settingTextWrap}>
+                <Text style={styles.settingLabel}>Theme</Text>
+                <Text style={styles.settingDesc}>Dark, Light, or Auto via light sensor</Text>
+              </View>
+            </View>
+            <View style={styles.unitToggle}>
+              {[
+                { mode: 'dark', label: 'Dark' },
+                { mode: 'light', label: 'Light' },
+                { mode: 'auto', label: 'Auto' },
+              ].map(({ mode, label }) => {
+                const active = (settings?.themeMode ?? 'dark') === mode;
+                return (
+                  <TouchableOpacity
+                    key={mode}
+                    style={[styles.unitBtn, active && styles.unitBtnActive]}
+                    onPress={() => updateSetting('themeMode', mode)}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={[styles.unitBtnText, active && styles.unitBtnTextActive]}>{label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.settingDivider} />
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingInfo}>
               <MaterialCommunityIcons name="rectangle-outline" size={20} color={COLORS.accent} />
               <View style={styles.settingTextWrap}>
                 <Text style={styles.settingLabel}>Corners</Text>
@@ -1249,10 +926,10 @@ export default function HunterProfileScreen() {
       </SystemPanel>
 
       {/* ── System Updates Panel ─────────────────────────────────── */}
-      <SystemPanel glowColor="#6b3fa0" style={{ marginTop: SPACING.lg }}>
+      <SystemPanel glowColor={COLORS.accentDark} style={{ marginTop: SPACING.lg }}>
         <View style={styles.statsPanelHeader}>
-          <MaterialCommunityIcons name="cloud-sync" size={18} color="#9b6fd4" />
-          <Text style={[styles.statsPanelTitle, { color: '#9b6fd4' }]}>SYSTEM UPDATES</Text>
+          <MaterialCommunityIcons name="cloud-sync" size={18} color={COLORS.accent} />
+          <Text style={[styles.statsPanelTitle, { color: COLORS.accent }]}>SYSTEM UPDATES</Text>
         </View>
 
         {/* Status Card */}
@@ -1870,7 +1547,7 @@ const makeStyles = () => StyleSheet.create({
   },
   otaProgressFill: {
     height: '100%',
-    backgroundColor: '#9b6fd4',
+    backgroundColor: COLORS.accent,
     borderRadius: 2,
   },
   otaBundleInfo: {

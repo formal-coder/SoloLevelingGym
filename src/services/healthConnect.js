@@ -113,6 +113,19 @@ function todayTimeRange() {
   };
 }
 
+/** Last N days midnight → now */
+function daysAgoTimeRange(days = 7) {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1), 0, 0, 0, 0);
+  return {
+    timeRangeFilter: {
+      operator: 'between',
+      startTime: start.toISOString(),
+      endTime: now.toISOString(),
+    },
+  };
+}
+
 /** Yesterday midnight → now, to include overnight sleep that started before midnight */
 function sleepTimeRange() {
   const now = new Date();
@@ -236,60 +249,72 @@ export async function getTodaySteps() {
     });
     const count = aggregate?.COUNT_TOTAL ?? null;
     let lastUpdated = null;
+    let recordCount = 0;
     try {
       const { records } = await readRecords('Steps', todayTimeRange());
       if (records && records.length > 0) {
+        recordCount = records.length;
         const latest = records[records.length - 1];
         lastUpdated = latest.endTime || latest.metadata?.lastModifiedTime || null;
       }
     } catch {
       // ignore
     }
-    return { count, lastUpdated };
+    return { count, lastUpdated, recordCount };
   } catch {
-    return { count: null, lastUpdated: null };
+    return { count: null, lastUpdated: null, recordCount: 0 };
   }
 }
 
 /**
  * Today's heart-rate samples.
- * Returns { latest: number|null, min: number|null, max: number|null, avg: number|null, latestTime: string|null, count: number, lastUpdated: string|null }.
+ * Returns { latest, min, max, avg, minTime, maxTime, latestTime, count, lastUpdated, recentSamples }.
  */
 export async function getTodayHeartRate() {
   try {
     const { records } = await readRecords('HeartRate', todayTimeRange());
     if (!records || records.length === 0) {
-      return { latest: null, min: null, max: null, avg: null, latestTime: null, lastUpdated: null, count: 0 };
+      return { latest: null, min: null, max: null, avg: null, minTime: null, maxTime: null, latestTime: null, lastUpdated: null, count: 0, recentSamples: [] };
     }
     const allSamples = records.flatMap(r => r.samples ?? []);
     if (allSamples.length === 0) {
-      return { latest: null, min: null, max: null, avg: null, latestTime: null, lastUpdated: null, count: 0 };
+      return { latest: null, min: null, max: null, avg: null, minTime: null, maxTime: null, latestTime: null, lastUpdated: null, count: 0, recentSamples: [] };
     }
     allSamples.sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
-    const latestSample = allSamples[allSamples.length - 1];
-    const bpms = allSamples
-      .map(s => s.beatsPerMinute)
-      .filter(b => typeof b === 'number' && !isNaN(b));
-    if (bpms.length === 0) {
-      return { latest: null, min: null, max: null, avg: null, latestTime: null, lastUpdated: null, count: 0 };
+    const validSamples = allSamples.filter(s => typeof s.beatsPerMinute === 'number' && !isNaN(s.beatsPerMinute));
+    if (validSamples.length === 0) {
+      return { latest: null, min: null, max: null, avg: null, minTime: null, maxTime: null, latestTime: null, lastUpdated: null, count: 0, recentSamples: [] };
     }
-    const min = Math.min(...bpms);
-    const max = Math.max(...bpms);
-    const sum = bpms.reduce((acc, v) => acc + v, 0);
-    const avg = Math.round(sum / bpms.length);
+    const latestSample = validSamples[validSamples.length - 1];
+    let minSample = validSamples[0];
+    let maxSample = validSamples[0];
+    let sum = 0;
+    for (const s of validSamples) {
+      if (s.beatsPerMinute < minSample.beatsPerMinute) minSample = s;
+      if (s.beatsPerMinute > maxSample.beatsPerMinute) maxSample = s;
+      sum += s.beatsPerMinute;
+    }
+    const avg = Math.round(sum / validSamples.length);
     const lastRecord = records[records.length - 1];
     const lastUpdated = latestSample.time || lastRecord.metadata?.lastModifiedTime || null;
+    const recentSamples = validSamples
+      .slice(-6)
+      .reverse()
+      .map(s => ({ bpm: s.beatsPerMinute, time: s.time }));
     return {
       latest: latestSample.beatsPerMinute,
       latestTime: latestSample.time,
-      min,
-      max,
+      min: minSample.beatsPerMinute,
+      minTime: minSample.time,
+      max: maxSample.beatsPerMinute,
+      maxTime: maxSample.time,
       avg,
-      count: bpms.length,
+      count: validSamples.length,
       lastUpdated,
+      recentSamples,
     };
   } catch {
-    return { latest: null, min: null, max: null, avg: null, latestTime: null, lastUpdated: null, count: 0 };
+    return { latest: null, min: null, max: null, avg: null, minTime: null, maxTime: null, latestTime: null, lastUpdated: null, count: 0, recentSamples: [] };
   }
 }
 
@@ -362,44 +387,45 @@ export async function getTodayExercise() {
   try {
     const { records } = await readRecords('ExerciseSession', todayTimeRange());
     if (!records || records.length === 0) {
-      return { totalMinutes: 0, sessionsCount: 0, latest: null, hasRecords: false, lastUpdated: null };
+      return { totalMinutes: 0, sessionsCount: 0, latest: null, sessions: [], hasRecords: false, lastUpdated: null };
     }
     records.sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
     let totalMinutes = 0;
+    const sessions = [];
     for (const session of records) {
       if (session.startTime && session.endTime) {
         const start = new Date(session.startTime).getTime();
         const end = new Date(session.endTime).getTime();
-        if (end > start) {
-          totalMinutes += Math.round((end - start) / (1000 * 60));
-        }
+        const dur = end > start ? Math.round((end - start) / (1000 * 60)) : 0;
+        totalMinutes += dur;
+        sessions.push({
+          name: formatExerciseTypeName(session.exerciseType, session.title),
+          startTime: session.startTime,
+          endTime: session.endTime,
+          durationMinutes: dur,
+          notes: session.notes || null,
+        });
       }
     }
     const latestRecord = records[records.length - 1];
-    const start = new Date(latestRecord.startTime).getTime();
-    const end = new Date(latestRecord.endTime).getTime();
-    const latestDurationMin = Math.max(0, Math.round((end - start) / (1000 * 60)));
+    const latest = sessions[sessions.length - 1] || null;
 
     return {
       totalMinutes,
       sessionsCount: records.length,
       hasRecords: true,
       lastUpdated: latestRecord.endTime || latestRecord.metadata?.lastModifiedTime || null,
-      latest: {
-        name: formatExerciseTypeName(latestRecord.exerciseType, latestRecord.title),
-        startTime: latestRecord.startTime,
-        endTime: latestRecord.endTime,
-        durationMinutes: latestDurationMin,
-      },
+      latest,
+      sessions: sessions.slice().reverse(),
     };
   } catch {
-    return { totalMinutes: 0, sessionsCount: 0, latest: null, hasRecords: false, lastUpdated: null };
+    return { totalMinutes: 0, sessionsCount: 0, latest: null, sessions: [], hasRecords: false, lastUpdated: null };
   }
 }
 
 /**
  * Active energy burned today.
- * Returns { calories: number|null, lastUpdated: string|null }.
+ * Returns { calories: number|null, lastUpdated: string|null, recordCount: number }.
  */
 export async function getTodayActiveCalories() {
   try {
@@ -410,17 +436,92 @@ export async function getTodayActiveCalories() {
     const raw = aggregate?.ACTIVE_CALORIES_TOTAL;
     const calories = raw == null ? null : (typeof raw === 'object' ? (raw.inKilocalories ?? null) : raw);
     let lastUpdated = null;
+    let recordCount = 0;
     try {
       const { records } = await readRecords('ActiveCaloriesBurned', todayTimeRange());
       if (records && records.length > 0) {
+        recordCount = records.length;
         const latest = records[records.length - 1];
         lastUpdated = latest.endTime || latest.metadata?.lastModifiedTime || null;
       }
     } catch {
       // ignore
     }
-    return { calories, lastUpdated };
+    return { calories, lastUpdated, recordCount };
   } catch {
-    return { calories: null, lastUpdated: null };
+    return { calories: null, lastUpdated: null, recordCount: 0 };
   }
+}
+
+/**
+ * 7-day summary across Steps, Sleep, Exercise, and Active Calories.
+ */
+export async function getWeeklyHealthSummary() {
+  const range = daysAgoTimeRange(7);
+  const summary = {
+    avgSteps: null,
+    totalSteps: null,
+    avgSleepMinutes: null,
+    exerciseMinutes: 0,
+    exerciseCount: 0,
+    avgCalories: null,
+  };
+
+  try {
+    const stepsAgg = await aggregateRecord({ recordType: 'Steps', ...range });
+    if (stepsAgg?.COUNT_TOTAL != null) {
+      summary.totalSteps = stepsAgg.COUNT_TOTAL;
+      summary.avgSteps = Math.round(stepsAgg.COUNT_TOTAL / 7);
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const { records } = await readRecords('SleepSession', range);
+    if (records && records.length > 0) {
+      let totalMin = 0;
+      for (const s of records) {
+        if (s.startTime && s.endTime) {
+          const dur = new Date(s.endTime).getTime() - new Date(s.startTime).getTime();
+          if (dur > 0) totalMin += Math.round(dur / 60000);
+        }
+      }
+      if (totalMin > 0) {
+        summary.avgSleepMinutes = Math.round(totalMin / 7);
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const { records } = await readRecords('ExerciseSession', range);
+    if (records && records.length > 0) {
+      summary.exerciseCount = records.length;
+      let totalMin = 0;
+      for (const ex of records) {
+        if (ex.startTime && ex.endTime) {
+          const dur = new Date(ex.endTime).getTime() - new Date(ex.startTime).getTime();
+          if (dur > 0) totalMin += Math.round(dur / 60000);
+        }
+      }
+      summary.exerciseMinutes = totalMin;
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const calAgg = await aggregateRecord({ recordType: 'ActiveCaloriesBurned', ...range });
+    const raw = calAgg?.ACTIVE_CALORIES_TOTAL;
+    const totalCal = raw == null ? null : (typeof raw === 'object' ? (raw.inKilocalories ?? null) : raw);
+    if (totalCal != null) {
+      summary.avgCalories = Math.round(totalCal / 7);
+    }
+  } catch {
+    // ignore
+  }
+
+  return summary;
 }

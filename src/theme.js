@@ -1,21 +1,21 @@
 // Solo Leveling Gym - Design System
 // Dark neon aesthetic inspired by Solo Leveling System UI
 
-export const COLORS = {
+export const DARK_COLORS = {
   // Backgrounds - CRED inspired ultra-dark
   background: '#040405',
   surface: '#121215',
   surfaceLight: '#18181b',
   surfaceBorder: '#222226',
 
-  // Primary & Accent (Subtler metallic/neon tones)
+  // Primary & Accent (Subtler metallic/neutral tones)
   primary: '#e8e8f0', // Crisp white/silver
   primaryDark: '#8888a0',
   primaryGlow: 'rgba(232, 232, 240, 0.1)',
 
-  accent: '#cba153', // CRED-like gold/copper accent
-  accentDark: '#8e6b2c',
-  accentGlow: 'rgba(203, 161, 83, 0.15)',
+  accent: '#8b9bb4', // Minimal neutral brushed steel-slate
+  accentDark: '#3b4758',
+  accentGlow: 'rgba(139, 155, 180, 0.14)',
 
   // Text
   textPrimary: '#f4f4f5',
@@ -24,8 +24,10 @@ export const COLORS = {
 
   // Status — semantic colors with purpose
   success: '#10b981',     // Green  — positive feedback, completion
+  successDark: '#065f46',
   successGlow: 'rgba(16, 185, 129, 0.15)',
   danger: '#ef4444',      // Red    — urgency, errors, destructive actions
+  dangerDark: '#7f1d1d',
   dangerGlow: 'rgba(239, 68, 68, 0.15)',
   warning: '#fadd60',     // Yellow — caution, penalties, alerts
   warningGlow: 'rgba(250, 221, 96, 0.15)',
@@ -48,6 +50,58 @@ export const COLORS = {
   rankA: '#d4d4d8', // Zinc-300
   rankS: '#e8e8f0', // Primary Silver
 };
+
+export const LIGHT_COLORS = {
+  // Backgrounds - High-contrast daylight neutral
+  background: '#f4f5f7',
+  surface: '#ffffff',
+  surfaceLight: '#eaedf2',
+  surfaceBorder: '#d2d7e0',
+
+  // Primary & Accent (High-contrast slate)
+  primary: '#0f172a',
+  primaryDark: '#475569',
+  primaryGlow: 'rgba(15, 23, 42, 0.08)',
+
+  accent: '#475569',
+  accentDark: '#1e293b',
+  accentGlow: 'rgba(71, 85, 105, 0.12)',
+
+  // Text
+  textPrimary: '#0f172a',
+  textSecondary: '#475569',
+  textMuted: '#64748b',
+
+  // Status — high-contrast semantic colors for daylight
+  success: '#059669',
+  successDark: '#065f46',
+  successGlow: 'rgba(5, 150, 105, 0.12)',
+  danger: '#dc2626',
+  dangerDark: '#991b1b',
+  dangerGlow: 'rgba(220, 38, 38, 0.12)',
+  warning: '#b45309',
+  warningGlow: 'rgba(180, 83, 9, 0.12)',
+  info: '#2563eb',
+  infoGlow: 'rgba(37, 99, 235, 0.12)',
+
+  // Stat Colors
+  statSTR: '#475569',
+  statVIT: '#475569',
+  statAGI: '#475569',
+  statEND: '#475569',
+  statINT: '#475569',
+  statPER: '#475569',
+
+  // Rank Colors
+  rankE: '#64748b',
+  rankD: '#475569',
+  rankC: '#334155',
+  rankB: '#1e293b',
+  rankA: '#0f172a',
+  rankS: '#020617',
+};
+
+export const COLORS = { ...DARK_COLORS };
 
 export const RANK_COLORS = {
   E: COLORS.rankE,
@@ -224,3 +278,35 @@ export const GRADIENTS = {
   rankA: ['#71717a', '#d4d4d8'],
   rankS: ['#a1a1aa', '#e8e8f0'],
 };
+
+/**
+ * Mutates `COLORS`, `RANK_COLORS`, `STAT_COLORS`, and `GRADIENTS` in place
+ * so every style built after the call reads the active theme ('dark' | 'light').
+ */
+export function applyThemeMode(mode) {
+  const palette = mode === 'light' ? LIGHT_COLORS : DARK_COLORS;
+  Object.assign(COLORS, palette);
+  Object.assign(RANK_COLORS, {
+    E: palette.rankE,
+    D: palette.rankD,
+    C: palette.rankC,
+    B: palette.rankB,
+    A: palette.rankA,
+    S: palette.rankS,
+  });
+  Object.assign(STAT_COLORS, {
+    STR: palette.statSTR,
+    VIT: palette.statVIT,
+    AGI: palette.statAGI,
+    END: palette.statEND,
+    INT: palette.statINT,
+    PER: palette.statPER,
+  });
+  Object.assign(GRADIENTS, {
+    primary: [palette.surfaceBorder, palette.surface],
+    accent: [palette.accentDark, palette.accent],
+    surface: mode === 'light' ? ['#ffffff', '#f4f5f7'] : ['#121215', '#0a0a0c'],
+    dark: mode === 'light' ? ['#eaedf2', '#ffffff'] : ['#040405', '#121215'],
+  });
+  return COLORS;
+}

@@ -1,4 +1,6 @@
-import React, { createContext, useContext, useReducer, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useReducer, useEffect, useCallback, useMemo, useState, useRef } from 'react';
+import { AppState } from 'react-native';
+import { LightSensor } from 'expo-sensors';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
@@ -11,7 +13,11 @@ import { showNavigationAlert } from '../utils/navigationAlerts';
 
 const STORAGE_KEY = '@solo_leveling_gym';
 const BACKUP_KEY  = '@solo_leveling_gym_backup';
-const CURRENT_SCHEMA_VERSION = 4;
+const CURRENT_SCHEMA_VERSION = 5;
+
+const LUX_LIGHT_THRESHOLD = 250;
+const LUX_DARK_THRESHOLD = 80;
+const LUX_DEBOUNCE_MS = 1000;
 
 /**
  * Migrate persisted state from older schema versions to current.
@@ -62,6 +68,16 @@ export function migrateState(raw) {
     state.gymLocation = state.gymLocation ?? null;
     state.schemaVersion = 4;
     version = 4;
+  }
+
+  // v4 → v5: add themeMode ('dark' | 'light') to settings.
+  if (version < 5) {
+    state.settings = {
+      ...state.settings,
+      themeMode: state.settings.themeMode ?? 'dark',
+    };
+    state.schemaVersion = 5;
+    version = 5;
   }
 
   return state;
@@ -124,6 +140,7 @@ const initialState = {
     notificationsEnabled: true,
     geofenceEnabled: true,
     shapeMode: 'rounded',
+    themeMode: 'dark',
   },
 
   // Schema version
@@ -830,8 +847,107 @@ export function PlayerProvider({ children }) {
     }
   }, []);
 
+  const themeMode = state.settings?.themeMode ?? 'dark';
+  const [autoTheme, setAutoTheme] = useState('dark');
+  const autoThemeRef = useRef('dark');
+  const pendingTimerRef = useRef(null);
+  const pendingTargetRef = useRef(null);
+
+  useEffect(() => {
+    autoThemeRef.current = autoTheme;
+  }, [autoTheme]);
+
+  // Ambient light sensor listener when themeMode === 'auto'
+  useEffect(() => {
+    if (themeMode !== 'auto') {
+      if (pendingTimerRef.current) {
+        clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+        pendingTargetRef.current = null;
+      }
+      return;
+    }
+
+    let subscription = null;
+    let isMounted = true;
+
+    const clearPending = () => {
+      if (pendingTimerRef.current) {
+        clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+        pendingTargetRef.current = null;
+      }
+    };
+
+    const startListening = async () => {
+      try {
+        if (!LightSensor?.isAvailableAsync) return;
+        const available = await LightSensor.isAvailableAsync();
+        if (!available || !isMounted) return;
+
+        LightSensor.setUpdateInterval(500);
+        subscription = LightSensor.addListener(({ illuminance }) => {
+          if (typeof illuminance !== 'number' || isNaN(illuminance)) return;
+          const current = autoThemeRef.current;
+          let target = null;
+          if (current === 'dark' && illuminance >= LUX_LIGHT_THRESHOLD) {
+            target = 'light';
+          } else if (current === 'light' && illuminance <= LUX_DARK_THRESHOLD) {
+            target = 'dark';
+          }
+
+          if (!target) {
+            // Back inside hysteresis band — cancel any pending switch
+            clearPending();
+            return;
+          }
+
+          if (pendingTargetRef.current === target) return;
+          clearPending();
+          pendingTargetRef.current = target;
+          pendingTimerRef.current = setTimeout(() => {
+            pendingTimerRef.current = null;
+            pendingTargetRef.current = null;
+            if (isMounted) setAutoTheme(target);
+          }, LUX_DEBOUNCE_MS);
+        });
+      } catch {
+        // Native sensor unavailable — keep current theme
+      }
+    };
+
+    const stopListening = () => {
+      clearPending();
+      if (subscription) {
+        subscription.remove();
+        subscription = null;
+      }
+    };
+
+    if (AppState.currentState === 'active') {
+      startListening();
+    }
+
+    const appStateSub = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        startListening();
+      } else {
+        stopListening();
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      stopListening();
+      appStateSub.remove();
+    };
+  }, [themeMode]);
+
+  const resolvedTheme = themeMode === 'auto' ? autoTheme : themeMode;
+
   const value = useMemo(() => ({
     ...state,
+    resolvedTheme,
     weightHistory: state.weightHistory || [],
     measurementsHistory: state.measurementsHistory || [],
     gainXP,
@@ -860,7 +976,7 @@ export function PlayerProvider({ children }) {
     addExerciseToWorkout, removeExerciseFromWorkout, completeExerciseSet,
     setExerciseWeight, setExerciseCardioParams, finishWorkout, cancelWorkout,
     dismissLevelUp, dismissWorkoutComplete, dismissStreakMilestone, setPlayerName,
-    logWeight, logMeasurement, updateSetting, setGymLocation, resetAll, exportData, importData]);
+    logWeight, logMeasurement, updateSetting, setGymLocation, resetAll, exportData, importData, resolvedTheme]);
 
   return (
     <PlayerContext.Provider value={value}>
