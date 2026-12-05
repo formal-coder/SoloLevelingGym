@@ -5860,7 +5860,7 @@ expo-notifications@55.0.20:
     expo-application "~55.0.14"
     expo-constants "~55.0.15"
 
-expo-sensors@~55.0.19:
+expo-sensors@55.0.19:
   version "55.0.19"
   resolved "https://registry.yarnpkg.com/expo-sensors/-/expo-sensors-55.0.19.tgz#de2e3fe0b7295ee0cf5575bc14472de292272067"
   integrity sha512-ObN5wWpTMAh3s9sxFvyyfqMEiT0nhytiiXcgq3NTfO7bNLTZ597lAUwTs53komTeo1YpEO0RbWsD8Q35/VH5KA==
