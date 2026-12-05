@@ -372,7 +372,7 @@ export default function HunterProfileScreen() {
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* Header Section */}
       <LinearGradient
-        colors={['#0a0a0f', COLORS.surfaceLight]}
+        colors={GRADIENTS.surface}
         style={styles.headerGradient}
       >
         <View style={styles.headerContent}>
