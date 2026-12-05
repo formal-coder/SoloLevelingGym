@@ -20,6 +20,11 @@ on:
           - armeabi-v7a
           - x86
           - x86_64
+      force_rebuild:
+        description: Force a fresh Gradle build instead of swapping the cached base APK
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -52,13 +57,42 @@ jobs:
           distribution: "temurin"
           java-version: 17
 
-      - name: Setup Gradle cache
-        uses: gradle/actions/setup-gradle@v4
+      - name: Restore cached base APK
+        id: base-apk-cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/base-apk
+          key: android-base-apk-${{ env.ANDROID_ARCHITECTURE }}-${{ hashFiles('yarn.lock') }}
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
+      # ── Fast Path: Swap JS bundle into cached base APK ──────────────────────
+      - name: Install apktool for bundle swap
+        if: steps.base-apk-cache.outputs.cache-hit == 'true' && inputs.force_rebuild != true
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apktool
+
+      - name: Swap JS bundle into cached APK
+        if: steps.base-apk-cache.outputs.cache-hit == 'true' && inputs.force_rebuild != true
+        run: |
+          if [ -f .env.production ]; then
+            set -a
+            source .env.production
+            set +a
+          fi
+          mkdir -p release-apk
+          KEYSTORE=".cache/base-apk/debug.keystore" \
+            bash swap-bundle.sh ".cache/base-apk/app-release.apk" "release-apk/app-${ANDROID_ARCHITECTURE}-release.apk"
+
+      # ── Fresh Build Path: Prebuild, Gradle assembleRelease & cache base APK ─
+      - name: Setup Gradle cache
+        if: steps.base-apk-cache.outputs.cache-hit != 'true' || inputs.force_rebuild == true
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Prebuild Android project
+        if: steps.base-apk-cache.outputs.cache-hit != 'true' || inputs.force_rebuild == true
         run: |
           if [ -f .env.production ]; then
             set -a
@@ -68,8 +102,22 @@ jobs:
           npx expo prebuild --platform android --no-install
 
       - name: Build release APK
+        if: steps.base-apk-cache.outputs.cache-hit != 'true' || inputs.force_rebuild == true
         working-directory: android
         run: ./gradlew assembleRelease -PreactNativeArchitectures="$ANDROID_ARCHITECTURE"
+
+      - name: Stage release APK & update base APK cache
+        if: steps.base-apk-cache.outputs.cache-hit != 'true' || inputs.force_rebuild == true
+        run: |
+          mkdir -p .cache/base-apk release-apk
+          BUILT_APK=$(find android/app/build/outputs/apk/release -name "*.apk" -type f | head -n 1)
+          if [ -z "$BUILT_APK" ]; then
+            echo "Error: No built APK found in android/app/build/outputs/apk/release"
+            exit 1
+          fi
+          cp "$BUILT_APK" .cache/base-apk/app-release.apk
+          cp android/app/debug.keystore .cache/base-apk/debug.keystore
+          cp "$BUILT_APK" release-apk/
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -77,4 +125,4 @@ jobs:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
-          files: android/app/build/outputs/apk/release/*.apk
+          files: release-apk/*.apk

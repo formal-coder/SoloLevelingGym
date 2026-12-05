@@ -6,13 +6,17 @@ BASE_APK="${1:-app-release.apk}"
 if [ ! -f "$BASE_APK" ] && [ -f "android/app/build/outputs/apk/release/app-arm64-v8a-release.apk" ]; then
   BASE_APK="android/app/build/outputs/apk/release/app-arm64-v8a-release.apk"
 fi
-OUTPUT_APK="app-swapped.apk"
+OUTPUT_APK="${2:-app-swapped.apk}"
 ENTRY_FILE="index.tsx"
 HERMES_ENABLED=true # Set to false if Hermes is disabled in android/app/build.gradle
 
 # Signing Config (Match android/app/build.gradle keystore when available)
-if [ -f "android/app/debug.keystore" ]; then
+if [ -n "${KEYSTORE:-}" ] && [ -f "$KEYSTORE" ]; then
+  :
+elif [ -f "android/app/debug.keystore" ]; then
   KEYSTORE="android/app/debug.keystore"
+elif [ -f ".cache/base-apk/debug.keystore" ]; then
+  KEYSTORE=".cache/base-apk/debug.keystore"
 else
   KEYSTORE="$HOME/.android/debug.keystore"
 fi
@@ -61,7 +65,18 @@ npx expo export:embed \
 # --- 2. COMPILE HERMES BYTECODE (IF ENABLED) ---
 if [ "$HERMES_ENABLED" = true ]; then
   echo "2. Compiling bundle to Hermes bytecode..."
-  HERMESC=$(find node_modules/hermes-compiler/hermesc node_modules/react-native/sdks/hermesc -name "hermesc" -type f 2>/dev/null | head -n 1 || true)
+  case "$(uname -s)" in
+    Darwin) HERMES_OS_DIR="osx-bin" ;;
+    Linux)  HERMES_OS_DIR="linux64-bin" ;;
+    *)      HERMES_OS_DIR="" ;;
+  esac
+  HERMESC=""
+  if [ -n "$HERMES_OS_DIR" ]; then
+    HERMESC=$(find node_modules/hermes-compiler/hermesc node_modules/react-native/sdks/hermesc -path "*/$HERMES_OS_DIR/hermesc" -type f 2>/dev/null | head -n 1 || true)
+  fi
+  if [ -z "$HERMESC" ]; then
+    HERMESC=$(find node_modules/hermes-compiler/hermesc node_modules/react-native/sdks/hermesc -name "hermesc" -type f 2>/dev/null | head -n 1 || true)
+  fi
   if [ -z "$HERMESC" ]; then
     echo "Error: hermesc binary not found in node_modules. Set HERMES_ENABLED=false or verify RN path."
     exit 1
