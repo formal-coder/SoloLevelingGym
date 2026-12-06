@@ -42,6 +42,7 @@ const PERM_LABELS = {
   SleepSession: 'Sleep',
   ExerciseSession: 'Exercise',
   ActiveCaloriesBurned: 'Active Calories',
+  TotalCaloriesBurned: 'Total Calories',
 };
 
 export default function HealthConnectScreen() {
@@ -331,7 +332,9 @@ export default function HealthConnectScreen() {
               <View style={styles.overviewCell}>
                 <View style={styles.cellHeader}>
                   <MaterialCommunityIcons name="fire" size={16} color={COLORS.accent} />
-                  <Text style={styles.cellLabel}>ACTIVE ENERGY</Text>
+                  <Text style={styles.cellLabel}>
+                    {hcData.calories?.isTotalFallback ? 'TOTAL ENERGY' : 'ACTIVE ENERGY'}
+                  </Text>
                 </View>
                 <Text style={styles.cellValue}>
                   {hcData.calories?.calories != null
@@ -340,7 +343,7 @@ export default function HealthConnectScreen() {
                 </Text>
                 <Text style={styles.cellSub}>
                   {hcData.calories?.recordCount > 0
-                    ? `${hcData.calories.recordCount} entries`
+                    ? `${hcData.calories.recordCount} entries${hcData.calories.isTotalFallback ? ' (total)' : ''}`
                     : 'No active data'}
                 </Text>
               </View>
@@ -579,10 +582,10 @@ export default function HealthConnectScreen() {
                 </Text>
               )}
             </View>
-            {!hasPerm('ActiveCaloriesBurned') ? (
-              <Text style={styles.permText}>Active calories permission required</Text>
+            {!hasPerm('ActiveCaloriesBurned') && !hasPerm('TotalCaloriesBurned') ? (
+              <Text style={styles.permText}>Calories permission required</Text>
             ) : hcData.calories?.calories == null ? (
-              <Text style={styles.noDataText}>No active energy data recorded today</Text>
+              <Text style={styles.noDataText}>No energy data recorded today</Text>
             ) : (
               <View style={styles.cardBody}>
                 <View style={styles.mainRow}>
@@ -591,6 +594,7 @@ export default function HealthConnectScreen() {
                   </Text>
                   <Text style={styles.targetPercent}>
                     {hcData.calories.recordCount} record{hcData.calories.recordCount === 1 ? '' : 's'}
+                    {hcData.calories.isTotalFallback ? ' (total)' : ''}
                   </Text>
                 </View>
                 {weeklyData?.avgCalories != null && (
