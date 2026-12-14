@@ -57,7 +57,6 @@ function AnimatedTimerDisplay({ sharedValue, style }) {
 //   3. SparkleBurst overlay anchored to the button
 function SetButton({ index, completed, statColor, onPress }) {
   const rowStyles = useShapeStyles(makeRowStyles);
-  const scale = useSharedValue(1);
   const checkOpacity = useSharedValue(completed ? 1 : 0);
   const checkScale = useSharedValue(completed ? 1 : 0.4);
 
@@ -69,11 +68,6 @@ function SetButton({ index, completed, statColor, onPress }) {
 
   useEffect(() => {
     if (completed && !wasCompletedRef.current) {
-      // false → true transition: quick pop + settle (no bounce)
-      scale.value = withSequence(
-        withTiming(1.15, { duration: 100, easing: Easing.out(Easing.quad) }),
-        withTiming(1, { duration: 120, easing: Easing.out(Easing.quad) })
-      );
       checkOpacity.value = withTiming(1, { duration: 150 });
       checkScale.value = withTiming(1, { duration: 150, easing: Easing.out(Easing.quad) });
       setBurstKey(k => k + 1);
@@ -83,10 +77,6 @@ function SetButton({ index, completed, statColor, onPress }) {
     }
     wasCompletedRef.current = completed;
   }, [completed]);
-
-  const wrapperStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-  }));
 
   const checkStyle = useAnimatedStyle(() => ({
     opacity: checkOpacity.value,
@@ -99,7 +89,7 @@ function SetButton({ index, completed, statColor, onPress }) {
       disabled={completed}
       activeOpacity={0.7}
     >
-      <Animated.View style={wrapperStyle}>
+      <View>
         <View style={[rowStyles.setBtn, completed && { backgroundColor: statColor, borderColor: statColor }]}>
           {/* Number — fades out as check fades in */}
           {!completed && (
@@ -122,7 +112,7 @@ function SetButton({ index, completed, statColor, onPress }) {
             </View>
           )}
         </View>
-      </Animated.View>
+      </View>
     </TouchableOpacity>
   );
 }
@@ -463,6 +453,7 @@ const makeRowStyles = () => StyleSheet.create({
   // Animated check icon sits centered, fades + scales in on completion
   checkOverlay: {
     position: 'absolute',
+    left: 0, right: 0, top: 0, bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1474,6 +1465,7 @@ const makeStyles = () => StyleSheet.create({
     alignItems: 'center',
     flex: 1,
     marginLeft: SPACING.sm,
+    gap: SPACING.sm,
   },
   restTimerLabel: {
     fontFamily: FONTS.heading,
