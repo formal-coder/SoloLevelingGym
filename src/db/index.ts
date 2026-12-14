@@ -649,6 +649,42 @@ export async function getWorkoutHistoryCount(): Promise<number> {
   return rows.length > 0 ? Number(rows[0].count || 0) : 0;
 }
 
+/** Fetch only the recent sessions needed by the history charts, independent of list pagination. */
+export async function getRecentWorkoutHistory(days = 14): Promise<WorkoutHistoryEntry[]> {
+  await migrateDatabase();
+  const startDate = new Date();
+  startDate.setHours(0, 0, 0, 0);
+  startDate.setDate(startDate.getDate() - Math.max(0, days - 1));
+  const date = formatDateFromTimestamp(startDate.getTime());
+  const result = await db.execute(
+    `SELECT id, date, started_at, completed_at, duration_ms, duration_seconds,
+            xp_earned, total_xp, stat_xp_json, exercises_json
+     FROM workout_sessions
+     WHERE date >= ?
+     ORDER BY date DESC, started_at DESC`,
+    [date],
+  );
+  return getRows(result).map((row) => {
+    const startTime = Number(row.started_at || 0);
+    const durationMs = Number(row.duration_ms || 0) > 0
+      ? Number(row.duration_ms)
+      : Number(row.duration_seconds || 0) * 1000;
+    const xpEarned = Number(row.xp_earned || 0) > 0
+      ? Number(row.xp_earned)
+      : Number(row.total_xp || 0);
+    return {
+      id: String(row.id),
+      date: row.date ? String(row.date) : formatDateFromTimestamp(startTime),
+      startTime,
+      endTime: row.completed_at == null ? null : Number(row.completed_at),
+      duration: durationMs,
+      xpEarned,
+      statXPEarned: safeParseJson<Record<string, number>>(row.stat_xp_json, {}),
+      exercises: safeParseJson<WorkoutExerciseEntry[]>(row.exercises_json, []),
+    };
+  });
+}
+
 export async function upsertWeightHistoryEntry(entry: WeightHistoryEntry): Promise<void> {
   await migrateDatabase();
   const recordedAt = parseISODateToTimestamp(entry.date);

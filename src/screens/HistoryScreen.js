@@ -16,6 +16,7 @@ import { COLORS, STAT_COLORS, FONTS, FONT_SIZES, SPACING, BORDER_RADIUS } from '
 import { usePlayer } from '../store/PlayerContext';
 import useShapeStyles from '../utils/useShapeStyles';
 import { toLocalDateString } from '../utils/quests';
+import { getRecentWorkoutHistory } from '../db';
 
 // Components
 import SystemPanel from '../components/SystemPanel';
@@ -553,6 +554,15 @@ export default function HistoryScreen() {
   } = usePlayer();
   const animationsEnabled = settings?.animationsEnabled ?? true;
   const styles = useShapeStyles(makeStyles);
+  const [chartHistory, setChartHistory] = useState([]);
+
+  React.useEffect(() => {
+    let active = true;
+    getRecentWorkoutHistory(CHART_DAYS)
+      .then((entries) => { if (active) setChartHistory(entries); })
+      .catch((error) => console.error('Failed to load workout chart history:', error));
+    return () => { active = false; };
+  }, [workoutHistory.length]);
 
   const [showAllHistory, setShowAllHistory] = useState(false);
   // Ids of battle cards currently expanded to show start/end times.
@@ -726,10 +736,10 @@ export default function HistoryScreen() {
       </View>
 
       {/* XP Per Day Chart */}
-      <XPBarChart workoutHistory={workoutHistory} />
+      <XPBarChart workoutHistory={chartHistory} />
 
       {/* Workout Time Per Day Chart */}
-      <WorkoutTimeChart workoutHistory={workoutHistory} />
+      <WorkoutTimeChart workoutHistory={chartHistory} />
 
       {workoutHistory.length > 0 && (
         <Text style={styles.listTitle}>BATTLE LOG</Text>
