@@ -1,5 +1,6 @@
 import { open, type Transaction } from '@op-engineering/op-sqlite';
 import { storage } from '../store/storage';
+import { EXERCISES } from '../data/exercises';
 import {
   markMigrationAttempted,
   markMigrationSucceeded,
@@ -171,6 +172,8 @@ export async function migrateDatabase(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_measurement_entries_date
       ON measurement_entries(date DESC);
     `);
+
+    await repairLegacyWorkoutSessions();
   })().catch((e) => {
     dbInitPromise = null;
     throw e;
@@ -438,6 +441,135 @@ function safeParseJson<T>(raw: unknown, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+const EXERCISE_META_MAP = new Map<string, { baseXP: number; stat: string }>(
+  (EXERCISES as Array<{ id: string; baseXP: number; stat: string }>).map((e) => [
+    e.id,
+    { baseXP: e.baseXP, stat: e.stat },
+  ]),
+);
+
+/**
+ * Repairs rows created by the initial op-sqlite migration, which read
+ * `totalXP` / `durationSeconds` / `startedAt` / `completedAt` instead of
+ * `xpEarned` / `duration` (ms) / `startTime` / `endTime`.
+ */
+async function repairLegacyWorkoutSessions(): Promise<void> {
+  const result = await db.execute(`
+    SELECT id, date, started_at, completed_at, duration_ms, duration_seconds,
+           xp_earned, total_xp, stat_xp_json, exercises_json
+    FROM workout_sessions
+    WHERE (duration_ms = 0 AND duration_seconds > 10800)
+       OR (duration_ms = 0 AND date = '' AND completed_at IS NULL AND duration_seconds > 0)
+       OR (xp_earned = 0 AND total_xp = 0 AND exercises_json != '[]');
+  `);
+
+  const rows = getRows(result);
+  if (rows.length === 0) return;
+
+  await db.transaction(async (tx) => {
+    for (const row of rows) {
+      const id = String(row.id);
+      const rawDurationMs = Number(row.duration_ms || 0);
+      const rawDurationSec = Number(row.duration_seconds || 0);
+      const rawStartedAt = Number(row.started_at || 0);
+      const rawCompletedAt = row.completed_at == null ? null : Number(row.completed_at);
+      const rawDate = row.date ? String(row.date) : '';
+
+      const isMsInSecondsCol =
+        rawDurationMs === 0 &&
+        (rawDurationSec > 10800 ||
+          (rawDate === '' && rawCompletedAt == null && rawDurationSec > 0));
+
+      const fixedDurationMs = isMsInSecondsCol
+        ? rawDurationSec
+        : rawDurationMs > 0
+          ? rawDurationMs
+          : rawDurationSec * 1000;
+      const fixedDurationSec = Math.round(fixedDurationMs / 1000);
+
+      let fixedStartTime = rawStartedAt;
+      let fixedEndTime = rawCompletedAt;
+      if (fixedEndTime == null) {
+        const idMatch = /^workout_(\d+)$/.exec(id);
+        if (idMatch) {
+          fixedEndTime = Number(idMatch[1]);
+          fixedStartTime = fixedDurationMs > 0 ? fixedEndTime - fixedDurationMs : fixedEndTime;
+        } else if (fixedDurationMs > 0 && fixedStartTime > 0) {
+          fixedEndTime = fixedStartTime + fixedDurationMs;
+        }
+      }
+
+      const fixedDate = rawDate || formatDateFromTimestamp(rawStartedAt || fixedStartTime || Date.now());
+
+      let fixedXp =
+        Number(row.xp_earned || 0) > 0
+          ? Number(row.xp_earned)
+          : Number(row.total_xp || 0);
+      let fixedStatXpJson =
+        typeof row.stat_xp_json === 'string' && row.stat_xp_json && row.stat_xp_json !== '{}'
+          ? row.stat_xp_json
+          : '{}';
+
+      if (fixedXp === 0) {
+        const exercises = safeParseJson<WorkoutExerciseEntry[]>(row.exercises_json, []);
+        let recalcXP = 0;
+        const recalcStats: Record<string, number> = {};
+        for (const ex of exercises) {
+          const meta = EXERCISE_META_MAP.get(ex.id);
+          const sets = Number(ex.completedSets || 0);
+          if (meta && sets > 0) {
+            const earned = sets * meta.baseXP;
+            recalcXP += earned;
+            recalcStats[meta.stat] = (recalcStats[meta.stat] || 0) + earned;
+          }
+        }
+        if (recalcXP > 0) {
+          fixedXp = recalcXP;
+          fixedStatXpJson = JSON.stringify(recalcStats);
+        }
+      }
+
+      const changed =
+        fixedDate !== rawDate ||
+        fixedStartTime !== rawStartedAt ||
+        fixedEndTime !== rawCompletedAt ||
+        fixedDurationMs !== rawDurationMs ||
+        fixedDurationSec !== rawDurationSec ||
+        fixedXp !== Number(row.xp_earned || 0) ||
+        fixedXp !== Number(row.total_xp || 0) ||
+        fixedStatXpJson !== String(row.stat_xp_json || '{}');
+
+      if (!changed) continue;
+
+      await tx.execute(
+        `
+          UPDATE workout_sessions
+          SET date = ?,
+              started_at = ?,
+              completed_at = ?,
+              duration_ms = ?,
+              duration_seconds = ?,
+              xp_earned = ?,
+              total_xp = ?,
+              stat_xp_json = ?
+          WHERE id = ?;
+        `,
+        [
+          fixedDate,
+          fixedStartTime,
+          fixedEndTime,
+          fixedDurationMs,
+          fixedDurationSec,
+          fixedXp,
+          fixedXp,
+          fixedStatXpJson,
+          id,
+        ],
+      );
+    }
+  });
 }
 
 export async function insertWorkoutHistoryEntry(entry: WorkoutHistoryEntry): Promise<void> {

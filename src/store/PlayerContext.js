@@ -576,18 +576,20 @@ function isConsecutiveDay(dateStr1, dateStr2) {
 
 export function PlayerProvider({ children }) {
   const [state, dispatch] = useReducer(playerReducer, initialState);
+  const [isHistoryReady, setIsHistoryReady] = useState(false);
 
   // Load saved state
   useEffect(() => {
     loadState();
   }, []);
 
-  // Save state on changes
+  // Save state on changes (wait until SQLite migration/load finishes so
+  // prepareSavePayload() doesn't strip legacy history from MMKV first)
   useEffect(() => {
-    if (state.isLoaded) {
+    if (state.isLoaded && isHistoryReady) {
       saveState(state);
     }
-  }, [state]);
+  }, [state, isHistoryReady]);
 
   // Check for daily quest reset
   useEffect(() => {
@@ -627,6 +629,7 @@ export function PlayerProvider({ children }) {
           measurementsHistory,
         },
       });
+      setIsHistoryReady(true);
     } catch (e) {
       console.error('Failed to load SQLite history:', e);
     }
