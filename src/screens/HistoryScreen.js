@@ -15,6 +15,7 @@ import PropTypes from 'prop-types';
 import { COLORS, STAT_COLORS, FONTS, FONT_SIZES, SPACING, BORDER_RADIUS } from '../theme';
 import { usePlayer } from '../store/PlayerContext';
 import useShapeStyles from '../utils/useShapeStyles';
+import { toLocalDateString } from '../utils/quests';
 
 // Components
 import SystemPanel from '../components/SystemPanel';
@@ -76,7 +77,7 @@ const XPBarChart = React.memo(function XPBarChart({ workoutHistory }) {
     for (let i = CHART_DAYS - 1; i >= 0; i--) {
       const d = new Date(today);
       d.setDate(d.getDate() - i);
-      const dateStr = d.toISOString().split('T')[0];
+      const dateStr = toLocalDateString(d);
       const dayLabel = d.toLocaleDateString('en-US', { weekday: 'narrow' }); // M, T, W…
       const xp = map[dateStr] || 0;
       days.push({ dateStr, dayLabel, xp, isToday: i === 0 });
@@ -314,7 +315,7 @@ const WorkoutTimeChart = React.memo(function WorkoutTimeChart({ workoutHistory }
     for (let i = CHART_DAYS - 1; i >= 0; i--) {
       const d = new Date(today);
       d.setDate(d.getDate() - i);
-      const dateStr = d.toISOString().split('T')[0];
+      const dateStr = toLocalDateString(d);
       const dayLabel = d.toLocaleDateString('en-US', { weekday: 'narrow' });
       const mins = map[dateStr] || 0;
       days.push({ dateStr, dayLabel, mins, isToday: i === 0 });
@@ -774,7 +775,6 @@ export default function HistoryScreen() {
       initialNumToRender={10}
       maxToRenderPerBatch={10}
       windowSize={5}
-      removeClippedSubviews
     />
   );
 }
