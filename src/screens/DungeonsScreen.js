@@ -85,13 +85,13 @@ export default function DungeonsScreen() {
                   <MaterialCommunityIcons name="compass" size={14} color={COLORS.accent} />
                   <Text style={styles.suggestionBadgeText}>SYSTEM SUGGESTION</Text>
                 </View>
-                {suggestion.daysSinceLastWorked !== null && (
+                {suggestion.lastWorkoutDaysAgo !== null && suggestion.lastWorkoutDaysAgo !== undefined && (
                   <Text style={styles.suggestionDays}>
-                    {suggestion.daysSinceLastWorked === 0
-                      ? 'Today'
-                      : suggestion.daysSinceLastWorked === 1
-                      ? '1 day ago'
-                      : `${suggestion.daysSinceLastWorked}d ago`}
+                    {suggestion.lastWorkoutDaysAgo === 0
+                      ? 'Last workout today'
+                      : suggestion.lastWorkoutDaysAgo === 1
+                      ? 'Last workout yesterday'
+                      : `Last workout ${suggestion.lastWorkoutDaysAgo}d ago`}
                   </Text>
                 )}
               </View>

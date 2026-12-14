@@ -391,16 +391,16 @@ function ExerciseRow({
           ))}
         </View>
 
-        {/* Remove button — only visible when no sets completed yet */}
-        {completedCount === 0 && (
-          <TouchableOpacity
-            style={rowStyles.removeBtn}
-            onPress={() => onRemove(exercise.id, exercise.name)}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          >
-            <MaterialCommunityIcons name="trash-can-outline" size={16} color={COLORS.danger + 'b0'} />
-          </TouchableOpacity>
-        )}
+        {/* Keep the remove-button slot reserved so checking the first set cannot shift the set row. */}
+        <TouchableOpacity
+          style={[rowStyles.removeBtn, completedCount > 0 && rowStyles.removeBtnHidden]}
+          onPress={() => onRemove(exercise.id, exercise.name)}
+          disabled={completedCount > 0}
+          accessibilityLabel={`Remove ${exercise.name}`}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <MaterialCommunityIcons name="trash-can-outline" size={16} color={COLORS.danger + 'b0'} />
+        </TouchableOpacity>
       </View>
     </View>
   );
@@ -476,6 +476,7 @@ const makeRowStyles = () => StyleSheet.create({
   },
   setNum: { fontFamily: FONTS.body, fontSize: FONT_SIZES.xs, color: COLORS.textPrimary, fontWeight: '600' },
   removeBtn: { paddingTop: SPACING.xs },
+  removeBtnHidden: { opacity: 0 },
 });
 
 // ─── Add-Exercise Modal ───────────────────────────────────────────────────────
@@ -869,7 +870,6 @@ export default function WorkoutScreen() {
   const toastIdRef = useRef(0);
   const [showAddModal, setShowAddModal] = useState(false);
   const [restDuration, setRestDuration] = useState(180); // 3 minutes default
-  const [restRestartKey, setRestRestartKey] = useState(0);
   const [isResting, setIsResting] = useState(false); // JS-side flag for conditional rendering
   const timerRef = useRef(null);
   const restTimerRef = useRef(null);
@@ -918,28 +918,32 @@ export default function WorkoutScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeWorkout?.startTime, notificationsEnabled]);
 
-  // Rest timer — wall-clock based, writes to shared value for UI-thread rendering.
-  // restRestartKey forces re-init even when the duration value doesn't change.
-  useEffect(() => {
-    if (restRestartKey === 0) return; // initial mount — no rest yet
+  const stopRestTimer = useCallback(() => {
+    if (restTimerRef.current) {
+      clearInterval(restTimerRef.current);
+      restTimerRef.current = null;
+    }
+    restEndTimeRef.current = null;
+    restRemainingShared.value = 0;
+    setIsResting(false);
+    NotificationManager.cancelRestNotification();
+  }, [restRemainingShared]);
 
-    const duration = restDuration;
-    restEndTimeRef.current = Date.now() + duration * 1000;
+  // Start immediately on the set tap so the display never flashes 00:00 first.
+  const startRestTimer = useCallback((duration) => {
+    if (restTimerRef.current) clearInterval(restTimerRef.current);
+    const endTime = Date.now() + duration * 1000;
+    restEndTimeRef.current = endTime;
     restRemainingShared.value = duration;
     setIsResting(true);
 
-    // Schedule push notification for when rest ends (background support)
-    if (notificationsEnabled) {
-      NotificationManager.scheduleRestNotification(duration);
-    }
+    if (notificationsEnabled) NotificationManager.scheduleRestNotification(duration);
 
     restTimerRef.current = setInterval(() => {
-      const remaining = Math.max(
-        0,
-        Math.ceil((restEndTimeRef.current - Date.now()) / 1000)
-      );
+      if (restEndTimeRef.current !== endTime) return;
+      const remaining = Math.max(0, Math.ceil((endTime - Date.now()) / 1000));
       restRemainingShared.value = remaining;
-      if (remaining <= 0) {
+      if (remaining === 0) {
         clearInterval(restTimerRef.current);
         restTimerRef.current = null;
         restEndTimeRef.current = null;
@@ -948,14 +952,11 @@ export default function WorkoutScreen() {
         NotificationManager.cancelRestNotification();
       }
     }, 250);
+  }, [notificationsEnabled, restRemainingShared]);
 
-    return () => {
-      if (restTimerRef.current) {
-        clearInterval(restTimerRef.current);
-        restTimerRef.current = null;
-      }
-    };
-  }, [restRestartKey]);
+  useEffect(() => () => {
+    if (restTimerRef.current) clearInterval(restTimerRef.current);
+  }, []);
 
   // Animated style for rest progress bar — driven by shared value on UI thread
   const restProgressStyle = useAnimatedStyle(() => {
@@ -995,15 +996,8 @@ export default function WorkoutScreen() {
     const toastId = ++toastIdRef.current;
     setToasts(prev => [...prev, { id: toastId, amount: exercise.baseXP, stat: exercise.stat }]);
 
-    // Restart rest timer — clear any existing, then bump restartKey to force useEffect re-run
-    if (restTimerRef.current) {
-      clearInterval(restTimerRef.current);
-      restTimerRef.current = null;
-    }
-    restEndTimeRef.current = null;
-    restRemainingShared.value = restDuration;
-    setRestRestartKey(k => k + 1);
-  }, [activeWorkout, completeExerciseSet, restDuration]);
+    startRestTimer(restDuration);
+  }, [activeWorkout, completeExerciseSet, restDuration, startRestTimer]);
 
   const removeToast = useCallback((id) => {
     setToasts(prev => prev.filter(t => t.id !== id));
@@ -1143,21 +1137,14 @@ export default function WorkoutScreen() {
               <Text style={styles.restTimerLabel}>REST</Text>
               {isResting
                 ? <AnimatedTimerDisplay sharedValue={restRemainingShared} style={styles.restTimerText} />
-                : <Text style={styles.restTimerText}>{formatTime(restDuration)}</Text>}
+                : <Text style={styles.restTimerText}>00:00</Text>}
             </View>
             <TouchableOpacity
               style={[!isResting && styles.restSkipHidden]}
               disabled={!isResting}
               accessibilityLabel="Skip rest timer"
               onPress={() => {
-                if (restTimerRef.current) {
-                  clearInterval(restTimerRef.current);
-                  restTimerRef.current = null;
-                }
-                restEndTimeRef.current = null;
-                restRemainingShared.value = 0;
-                setIsResting(false);
-                NotificationManager.cancelRestNotification();
+                stopRestTimer();
               }}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
