@@ -87,7 +87,3 @@ export function markMigrationFailed(error: unknown): void {
     errorMessage: message,
   });
 }
-
-export function resetMigrationStatus(): void {
-  storage.delete(MIGRATION_STATUS_KEY);
-}

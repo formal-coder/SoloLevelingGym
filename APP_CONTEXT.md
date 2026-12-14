@@ -250,7 +250,6 @@ logMeasurement(measurements, unit?, date?)
                                   // measurements: { bicep?, chest?, belly? } (all optional)
                                   // unit defaults to 'cm'; merges into existing entry for same date
 updateSetting(key, value)
-resetAll()                        // wipes MMKV + resets state to initial
 ```
 
 ---

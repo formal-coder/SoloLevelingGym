@@ -60,23 +60,3 @@ export function save(key: string, value: unknown): boolean {
     return false
   }
 }
-
-/**
- * Removes something from storage.
- *
- * @param key The key to kill.
- */
-export function remove(key: string): void {
-  try {
-    storage.delete(key)
-  } catch {}
-}
-
-/**
- * Burn it all to the ground.
- */
-export function clear(): void {
-  try {
-    storage.clearAll()
-  } catch {}
-}

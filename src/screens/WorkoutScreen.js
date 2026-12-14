@@ -319,10 +319,10 @@ const makeTreadmillStyles = () => StyleSheet.create({
 // ─── Inline ExerciseRow with remove button ────────────────────────────────────
 function ExerciseRow({
   exercise, completedSets = [], totalSets,
-  onCompleteSet, onRemove,
+  onCompleteSet, onRemove, onMove,
   onWeightChange, currentWeight, lastWeight, weightUnit,
   onCardioChange, currentCardio, lastCardio,
-  index,
+  index, exerciseCount,
 }) {
   const rowStyles = useShapeStyles(makeRowStyles);
   const statColor = STAT_COLORS[exercise.stat] || COLORS.primary;
@@ -337,7 +337,29 @@ function ExerciseRow({
           <MaterialCommunityIcons name={exercise.icon || 'dumbbell'} size={18} color={statColor} />
         </View>
         <View style={rowStyles.info}>
-          <Text style={[rowStyles.name, allDone && rowStyles.nameDone]}>{exercise.name}</Text>
+          <View style={rowStyles.nameLine}>
+            <Text style={[rowStyles.name, allDone && rowStyles.nameDone]}>{exercise.name}</Text>
+            <View style={rowStyles.orderControls}>
+              <TouchableOpacity
+                style={rowStyles.orderButton}
+                onPress={() => onMove(exercise.id, -1)}
+                disabled={index === 0}
+                accessibilityLabel={`Move ${exercise.name} up`}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
+                <MaterialCommunityIcons name="chevron-up" size={18} color={index === 0 ? COLORS.textMuted : COLORS.textSecondary} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={rowStyles.orderButton}
+                onPress={() => onMove(exercise.id, 1)}
+                disabled={index === exerciseCount - 1}
+                accessibilityLabel={`Move ${exercise.name} down`}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
+                <MaterialCommunityIcons name="chevron-down" size={18} color={index === exerciseCount - 1 ? COLORS.textMuted : COLORS.textSecondary} />
+              </TouchableOpacity>
+            </View>
+          </View>
           <Text style={rowStyles.meta}>
             {totalSets} sets × {exercise.repRange || `${exercise.reps} reps`} • +{exercise.baseXP} XP
           </Text>
@@ -417,10 +439,13 @@ const makeRowStyles = () => StyleSheet.create({
     marginRight: SPACING.md,
   },
   info: { flex: 1 },
+  nameLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   name: {
     fontFamily: FONTS.body, fontSize: FONT_SIZES.md,
-    fontWeight: '600', color: COLORS.textPrimary, marginBottom: 2,
+    fontWeight: '600', color: COLORS.textPrimary, marginBottom: 2, flexShrink: 1,
   },
+  orderControls: { flexDirection: 'row', alignItems: 'center', marginLeft: SPACING.xs },
+  orderButton: { paddingHorizontal: SPACING.xs },
   nameDone: { textDecorationLine: 'line-through', color: COLORS.textMuted },
   meta: { fontFamily: FONTS.body, fontSize: FONT_SIZES.xs, color: COLORS.textSecondary },
   muscle: { fontFamily: FONTS.body, fontSize: FONT_SIZES.xs, color: COLORS.textMuted, fontStyle: 'italic', marginTop: 1 },
@@ -769,6 +794,7 @@ export default function WorkoutScreen() {
     cancelWorkout,
     addExerciseToWorkout,
     removeExerciseFromWorkout,
+    moveExerciseInWorkout,
   } = usePlayer();
   const styles = useShapeStyles(makeStyles);
 
@@ -1118,42 +1144,45 @@ export default function WorkoutScreen() {
           </View>
         </SystemPanel>
 
-        {/* Rest Timer */}
-        {isResting && (
-          <View style={styles.restTimerBar}>
-            <View style={styles.restTimerContent}>
-              <MaterialCommunityIcons name="timer-sand" size={18} color={COLORS.accent} />
-              <View style={styles.restTimerTextRow}>
-                <Text style={styles.restTimerLabel}>REST  </Text>
-                <AnimatedTimerDisplay sharedValue={restRemainingShared} style={styles.restTimerText} />
-              </View>
-              <TouchableOpacity
-                onPress={() => {
-                  if (restTimerRef.current) {
-                    clearInterval(restTimerRef.current);
-                    restTimerRef.current = null;
-                  }
-                  restEndTimeRef.current = null;
-                  restRemainingShared.value = 0;
-                  setIsResting(false);
-                  NotificationManager.cancelRestNotification();
-                }}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <Text style={styles.restSkipText}>SKIP</Text>
-              </TouchableOpacity>
+        {/* Keep the timer in a stable slot so starting or resetting it never shifts the list. */}
+        <View style={styles.restTimerBar}>
+          <View style={styles.restTimerContent}>
+            <MaterialCommunityIcons name="timer-sand" size={18} color={COLORS.accent} />
+            <View style={styles.restTimerTextRow}>
+              <Text style={styles.restTimerLabel}>REST</Text>
+              {isResting
+                ? <AnimatedTimerDisplay sharedValue={restRemainingShared} style={styles.restTimerText} />
+                : <Text style={styles.restTimerText}>{formatTime(restDuration)}</Text>}
             </View>
-            <View style={styles.restProgressOuter}>
-              <Animated.View
-                style={[
-                  styles.restProgressFill,
-                  restProgressStyle,
-                  restBarPulseStyle,
-                ]}
-              />
-            </View>
+            <TouchableOpacity
+              style={[!isResting && styles.restSkipHidden]}
+              disabled={!isResting}
+              accessibilityLabel="Skip rest timer"
+              onPress={() => {
+                if (restTimerRef.current) {
+                  clearInterval(restTimerRef.current);
+                  restTimerRef.current = null;
+                }
+                restEndTimeRef.current = null;
+                restRemainingShared.value = 0;
+                setIsResting(false);
+                NotificationManager.cancelRestNotification();
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text style={styles.restSkipText}>SKIP</Text>
+            </TouchableOpacity>
           </View>
-        )}
+          <View style={styles.restProgressOuter}>
+            <Animated.View
+              style={[
+                styles.restProgressFill,
+                isResting ? restProgressStyle : styles.restProgressInactive,
+                isResting && restBarPulseStyle,
+              ]}
+            />
+          </View>
+        </View>
 
         {/* Exercise List header row */}
         <View style={styles.sectionRow}>
@@ -1207,6 +1236,7 @@ export default function WorkoutScreen() {
                 totalSets={exercise.sets}
                 onCompleteSet={handleCompleteSet}
                 onRemove={handleRemoveExercise}
+                onMove={moveExerciseInWorkout}
                 onWeightChange={setExerciseWeight}
                 onCardioChange={setExerciseCardioParams}
                 currentWeight={currentWeight}
@@ -1215,6 +1245,7 @@ export default function WorkoutScreen() {
                 lastCardio={lastCardio}
                 weightUnit={weightUnit}
                 index={index}
+                exerciseCount={activeWorkout.exercises.length}
               />
             );
           })
@@ -1481,6 +1512,8 @@ const makeStyles = () => StyleSheet.create({
     borderRadius: BORDER_RADIUS.round,
     // backgroundColor is driven by interpolateColor in restProgressStyle (UI thread)
   },
+  restProgressInactive: { width: 0 },
+  restSkipHidden: { opacity: 0 },
   restConfigRow: {
     flexDirection: 'row',
     alignItems: 'center',

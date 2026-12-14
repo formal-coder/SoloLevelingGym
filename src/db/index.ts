@@ -792,42 +792,6 @@ export async function getMeasurementHistory(
   });
 }
 
-export async function clearAllHistory(): Promise<void> {
-  await migrateDatabase();
-  await db.transaction(async (tx) => {
-    await tx.execute('DELETE FROM workout_sessions;');
-    await tx.execute('DELETE FROM weight_entries;');
-    await tx.execute('DELETE FROM measurement_entries;');
-  });
-}
-
-export async function replaceAllHistory(data: {
-  workoutHistory?: LegacyWorkoutEntry[];
-  weightHistory?: LegacyWeightEntry[];
-  measurementsHistory?: LegacyMeasurementEntry[];
-}): Promise<void> {
-  await migrateDatabase();
-  const workouts = Array.isArray(data.workoutHistory) ? data.workoutHistory : [];
-  const weights = Array.isArray(data.weightHistory) ? data.weightHistory : [];
-  const measurements = Array.isArray(data.measurementsHistory) ? data.measurementsHistory : [];
-
-  await db.transaction(async (tx) => {
-    await tx.execute('DELETE FROM workout_sessions;');
-    await tx.execute('DELETE FROM weight_entries;');
-    await tx.execute('DELETE FROM measurement_entries;');
-
-    for (const w of weights) {
-      await insertWeightInTx(tx, w);
-    }
-    for (const m of measurements) {
-      await insertMeasurementInTx(tx, m);
-    }
-    for (const s of workouts) {
-      await insertWorkoutInTx(tx, s);
-    }
-  });
-}
-
 // Legacy compatibility helpers
 export function insertWorkoutSession(session: WorkoutSession): Promise<void> {
   return db
@@ -925,12 +889,4 @@ export async function getWeightEntries(
     weightKg: Number(row.weight_kg),
     notes: row.notes == null ? null : String(row.notes),
   }));
-}
-
-export function deleteWeightEntry(id: string): Promise<void> {
-  return db.execute('DELETE FROM weight_entries WHERE id = ?', [id]).then(() => undefined);
-}
-
-export function deleteWorkoutSession(id: string): Promise<void> {
-  return db.execute('DELETE FROM workout_sessions WHERE id = ?', [id]).then(() => undefined);
 }

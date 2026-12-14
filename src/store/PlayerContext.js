@@ -3,7 +3,6 @@ import { AppState } from 'react-native';
 import { LightSensor } from 'expo-sensors';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import * as DocumentPicker from 'expo-document-picker';
 import { storage } from './storage';
 import { processXPGain, getRankForLevel, getStatLevel } from '../utils/leveling';
 import { generateDailyQuests, shouldResetQuests, getTodayString } from '../utils/quests';
@@ -20,8 +19,6 @@ import {
   upsertWeightHistoryEntry,
   getMeasurementHistory,
   upsertMeasurementHistoryEntry,
-  clearAllHistory,
-  replaceAllHistory,
 } from '../db';
 
 const STORAGE_KEY = '@solo_leveling_gym';
@@ -175,6 +172,7 @@ const ActionTypes = {
   START_WORKOUT: 'START_WORKOUT',
   ADD_EXERCISE_TO_WORKOUT: 'ADD_EXERCISE_TO_WORKOUT',
   REMOVE_EXERCISE_FROM_WORKOUT: 'REMOVE_EXERCISE_FROM_WORKOUT',
+  MOVE_EXERCISE_IN_WORKOUT: 'MOVE_EXERCISE_IN_WORKOUT',
   COMPLETE_EXERCISE_SET: 'COMPLETE_EXERCISE_SET',
   SET_EXERCISE_WEIGHT: 'SET_EXERCISE_WEIGHT',
   SET_EXERCISE_CARDIO_PARAMS: 'SET_EXERCISE_CARDIO_PARAMS',
@@ -187,7 +185,6 @@ const ActionTypes = {
   REMOVE_XP_TOAST: 'REMOVE_XP_TOAST',
   LOG_WEIGHT: 'LOG_WEIGHT',
   LOG_MEASUREMENT: 'LOG_MEASUREMENT',
-  RESET_ALL: 'RESET_ALL',
   SET_SETTING: 'SET_SETTING',
   SET_GYM_LOCATION: 'SET_GYM_LOCATION',
   SET_HISTORY: 'SET_HISTORY',
@@ -383,6 +380,19 @@ export function playerReducer(state, action) {
       };
     }
 
+    case ActionTypes.MOVE_EXERCISE_IN_WORKOUT: {
+      const workout = state.activeWorkout;
+      if (!workout) return state;
+      const { exerciseId, direction } = action.payload;
+      const fromIndex = workout.exercises.findIndex(e => e.id === exerciseId);
+      const toIndex = fromIndex + direction;
+      if (fromIndex < 0 || toIndex < 0 || toIndex >= workout.exercises.length) return state;
+      const exercises = [...workout.exercises];
+      const [exercise] = exercises.splice(fromIndex, 1);
+      exercises.splice(toIndex, 0, exercise);
+      return { ...state, activeWorkout: { ...workout, exercises } };
+    }
+
     case ActionTypes.COMPLETE_EXERCISE_SET: {
       const { exerciseId, setIndex, xp, stat } = action.payload;
       const workout = state.activeWorkout;
@@ -520,9 +530,6 @@ export function playerReducer(state, action) {
       }
       return { ...state, measurementsHistory: newHistory };
     }
-
-    case ActionTypes.RESET_ALL:
-      return { ...initialState, isLoaded: true };
 
     case ActionTypes.SET_SETTING: {
       const { key, value } = action.payload;
@@ -770,6 +777,13 @@ export function PlayerProvider({ children }) {
     dispatch({ type: ActionTypes.REMOVE_EXERCISE_FROM_WORKOUT, payload: exerciseId });
   }, []);
 
+  const moveExerciseInWorkout = useCallback((exerciseId, direction) => {
+    dispatch({
+      type: ActionTypes.MOVE_EXERCISE_IN_WORKOUT,
+      payload: { exerciseId, direction },
+    });
+  }, []);
+
   const completeExerciseSet = useCallback((exerciseId, setIndex, xp, stat) => {
     SoundManager.playTap();
     dispatch({
@@ -908,17 +922,6 @@ export function PlayerProvider({ children }) {
     }
   }, [state.workoutHistory.length, state.totalWorkoutHistoryCount]);
 
-  const resetAll = useCallback(() => {
-    try {
-      storage.delete(STORAGE_KEY);
-      storage.delete(BACKUP_KEY);
-      clearAllHistory().catch((e) => console.error('Failed to clear SQLite history:', e));
-      dispatch({ type: ActionTypes.RESET_ALL });
-    } catch (e) {
-      console.error('Failed to reset:', e);
-    }
-  }, []);
-
   const exportData = useCallback(async () => {
     try {
       const payload = prepareSavePayload(state);
@@ -940,59 +943,6 @@ export function PlayerProvider({ children }) {
       showNavigationAlert('Export Failed', 'Could not export your data. Please try again.');
     }
   }, [state]);
-
-  const importData = useCallback(async () => {
-    try {
-      const result = await DocumentPicker.getDocumentAsync({ type: 'application/json', copyToCacheDirectory: true });
-      if (result.canceled) return;
-      const json   = await FileSystem.readAsStringAsync(result.assets[0].uri);
-      const parsed = JSON.parse(json);
-      if (!parsed.playerName || typeof parsed.level !== 'number') {
-        showNavigationAlert('Invalid File', 'This file is not a valid Solo Leveling Gym backup.');
-        return;
-      }
-      showNavigationAlert(
-        'Restore Data?',
-        `This will replace ALL current data with the backup from "${parsed.playerName}" (Level ${parsed.level}). This cannot be undone.`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Restore',
-            style: 'destructive',
-            onPress: async () => {
-              const migrated = migrateState(parsed);
-              const mmkvPayload = prepareSavePayload(migrated);
-              const saveJson = JSON.stringify(mmkvPayload);
-              storage.set(STORAGE_KEY, saveJson);
-              storage.set(BACKUP_KEY, saveJson);
-              try {
-                await replaceAllHistory({
-                  workoutHistory: migrated.workoutHistory,
-                  weightHistory: migrated.weightHistory,
-                  measurementsHistory: migrated.measurementsHistory,
-                });
-              } catch (dbErr) {
-                console.error('Failed to restore SQLite history:', dbErr);
-              }
-              dispatch({
-                type: ActionTypes.LOAD_STATE,
-                payload: {
-                  ...migrated,
-                  totalWorkoutHistoryCount: Array.isArray(migrated.workoutHistory)
-                    ? migrated.workoutHistory.length
-                    : 0,
-                },
-              });
-              showNavigationAlert('Restored', 'Your hunter data has been restored successfully.');
-            },
-          },
-        ]
-      );
-    } catch (e) {
-      console.error('Import failed:', e);
-      showNavigationAlert('Import Failed', 'Could not read the backup file. Make sure it is a valid JSON file.');
-    }
-  }, []);
 
   const themeMode = state.settings?.themeMode ?? 'dark';
   const [autoTheme, setAutoTheme] = useState('dark');
@@ -1108,6 +1058,7 @@ export function PlayerProvider({ children }) {
     startWorkout,
     addExerciseToWorkout,
     removeExerciseFromWorkout,
+    moveExerciseInWorkout,
     completeExerciseSet,
     setExerciseWeight,
     setExerciseCardioParams,
@@ -1121,14 +1072,12 @@ export function PlayerProvider({ children }) {
     logMeasurement,
     updateSetting,
     setGymLocation,
-    resetAll,
     exportData,
-    importData,
   }), [state, hasMoreWorkoutHistory, loadMoreWorkoutHistory, gainXP, gainStatXP, completeQuest, startWorkout,
-    addExerciseToWorkout, removeExerciseFromWorkout, completeExerciseSet,
+    addExerciseToWorkout, removeExerciseFromWorkout, moveExerciseInWorkout, completeExerciseSet,
     setExerciseWeight, setExerciseCardioParams, finishWorkout, cancelWorkout,
     dismissLevelUp, dismissWorkoutComplete, dismissStreakMilestone, setPlayerName,
-    logWeight, logMeasurement, updateSetting, setGymLocation, resetAll, exportData, importData, resolvedTheme]);
+    logWeight, logMeasurement, updateSetting, setGymLocation, exportData, resolvedTheme]);
 
   return (
     <PlayerContext.Provider value={value}>
