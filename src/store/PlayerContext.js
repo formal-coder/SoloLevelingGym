@@ -10,10 +10,24 @@ import { generateDailyQuests, shouldResetQuests, getTodayString } from '../utils
 import { matchedMilestone } from '../components/StreakMilestoneOverlay';
 import SoundManager from '../utils/SoundManager';
 import { showNavigationAlert } from '../utils/navigationAlerts';
+import {
+  migrateDatabase,
+  migrateHistoryFromMMKV,
+  getWorkoutHistory,
+  getWorkoutHistoryCount,
+  insertWorkoutHistoryEntry,
+  getWeightHistory,
+  upsertWeightHistoryEntry,
+  getMeasurementHistory,
+  upsertMeasurementHistoryEntry,
+  clearAllHistory,
+  replaceAllHistory,
+} from '../db';
 
 const STORAGE_KEY = '@solo_leveling_gym';
 const BACKUP_KEY  = '@solo_leveling_gym_backup';
 const CURRENT_SCHEMA_VERSION = 5;
+const HISTORY_PAGE_SIZE = 50;
 
 const LUX_LIGHT_THRESHOLD = 250;
 const LUX_DARK_THRESHOLD = 80;
@@ -117,8 +131,9 @@ const initialState = {
   // { latitude, longitude, radius } or null when unset
   gymLocation: null,
 
-  // History
+  // History (stored in op-sqlite)
   workoutHistory: [],
+  totalWorkoutHistoryCount: 0,
   weightHistory: [],    // [{ date: 'YYYY-MM-DD', weight: number, unit: 'kg' }]
   measurementsHistory: [], // [{ date: 'YYYY-MM-DD', bicep?: number, chest?: number, belly?: number, unit: 'cm' }]
 
@@ -175,9 +190,55 @@ const ActionTypes = {
   RESET_ALL: 'RESET_ALL',
   SET_SETTING: 'SET_SETTING',
   SET_GYM_LOCATION: 'SET_GYM_LOCATION',
+  SET_HISTORY: 'SET_HISTORY',
+  APPEND_WORKOUT_HISTORY: 'APPEND_WORKOUT_HISTORY',
 };
 
 export { initialState, ActionTypes };
+
+export function buildWorkoutHistoryEntry(workout, weightUnit = 'kg') {
+  const now = Date.now();
+  let effectiveEndTime = now;
+
+  // If workout has been running > 3 hours, cap the recorded duration
+  const THREE_HOURS = 3 * 60 * 60 * 1000;
+  if (now - workout.startTime > THREE_HOURS) {
+    const isFlexOnly = workout.exercises.every(
+      e => e.dungeonId === 'warmup_stretching'
+    );
+    const maxDuration = isFlexOnly
+      ? 10 * 60 * 1000       // 10 minutes for flex
+      : 2 * 60 * 60 * 1000;  // 2 hours for everything else
+    effectiveEndTime = workout.startTime + maxDuration;
+  }
+
+  const today = getTodayString();
+  return {
+    id: `workout_${now}`,
+    date: today,
+    startTime: workout.startTime,
+    endTime: effectiveEndTime,
+    duration: effectiveEndTime - workout.startTime,
+    exercises: workout.exercises.map(e => {
+      const cardio = (workout.exerciseCardioParams || {})[e.id];
+      return {
+        id: e.id,
+        name: e.name,
+        completedSets: (workout.completedSets[e.id] || []).filter(Boolean).length,
+        totalSets: e.sets,
+        weight: (workout.exerciseWeights || {})[e.id] ?? null,
+        weightUnit,
+        // Treadmill / cardio params — present only when the exercise
+        // uses them, so weight exercises stay clean in history.
+        speed:   cardio?.speed   ?? null,
+        incline: cardio?.incline ?? null,
+        cardio: !!e.cardio,
+      };
+    }),
+    xpEarned: workout.xpEarned,
+    statXPEarned: workout.statXPEarned,
+  };
+}
 
 export function playerReducer(state, action) {
   switch (action.type) {
@@ -351,53 +412,16 @@ export function playerReducer(state, action) {
       const workout = state.activeWorkout;
       if (!workout) return state;
 
-      const now = Date.now();
-      let effectiveEndTime = now;
-
-      // If workout has been running > 3 hours, cap the recorded duration
-      const THREE_HOURS = 3 * 60 * 60 * 1000;
-      if (now - workout.startTime > THREE_HOURS) {
-        const isFlexOnly = workout.exercises.every(
-          e => e.dungeonId === 'warmup_stretching'
-        );
-        const maxDuration = isFlexOnly
-          ? 10 * 60 * 1000       // 10 minutes for flex
-          : 2 * 60 * 60 * 1000;  // 2 hours for everything else
-        effectiveEndTime = workout.startTime + maxDuration;
-      }
-
-      const today = getTodayString();
+      const historyEntry = action.payload?.historyEntry || buildWorkoutHistoryEntry(
+        workout,
+        state.settings.weightUnit || 'kg',
+      );
+      const today = historyEntry.date || getTodayString();
       const isConsecutive = state.lastWorkoutDate &&
         isConsecutiveDay(state.lastWorkoutDate, today);
 
       const newStreak = isConsecutive ? state.currentStreak + 1 :
         (state.lastWorkoutDate === today ? state.currentStreak : 1);
-
-      const historyEntry = {
-        id: `workout_${Date.now()}`,
-        date: today,
-        startTime: workout.startTime,
-        endTime: effectiveEndTime,
-        duration: effectiveEndTime - workout.startTime,
-        exercises: workout.exercises.map(e => {
-          const cardio = (workout.exerciseCardioParams || {})[e.id];
-          return {
-            id: e.id,
-            name: e.name,
-            completedSets: (workout.completedSets[e.id] || []).filter(Boolean).length,
-            totalSets: e.sets,
-            weight: (workout.exerciseWeights || {})[e.id] ?? null,
-            weightUnit: state.settings.weightUnit || 'kg',
-            // Treadmill / cardio params — present only when the exercise
-            // uses them, so weight exercises stay clean in history.
-            speed:   cardio?.speed   ?? null,
-            incline: cardio?.incline ?? null,
-            cardio: !!e.cardio,
-          };
-        }),
-        xpEarned: workout.xpEarned,
-        statXPEarned: workout.statXPEarned,
-      };
 
       return {
         ...state,
@@ -406,7 +430,8 @@ export function playerReducer(state, action) {
         currentStreak: newStreak,
         bestStreak: Math.max(state.bestStreak, newStreak),
         lastWorkoutDate: today,
-        workoutHistory: [historyEntry, ...state.workoutHistory].slice(0, 100),
+        workoutHistory: [historyEntry, ...state.workoutHistory],
+        totalWorkoutHistoryCount: (state.totalWorkoutHistoryCount || 0) + 1,
         // ── Reward overlays ─────────────────────────────────────────────
         // Surface the just-finished workout so App.js can show a
         // "Dungeon Cleared" celebration. Computed here (not in the thunk)
@@ -513,6 +538,30 @@ export function playerReducer(state, action) {
     case ActionTypes.SET_GYM_LOCATION:
       return { ...state, gymLocation: action.payload };
 
+    case ActionTypes.SET_HISTORY:
+      return {
+        ...state,
+        workoutHistory: action.payload.workoutHistory ?? state.workoutHistory,
+        totalWorkoutHistoryCount:
+          action.payload.totalWorkoutHistoryCount ?? state.totalWorkoutHistoryCount,
+        weightHistory: action.payload.weightHistory ?? state.weightHistory,
+        measurementsHistory:
+          action.payload.measurementsHistory ?? state.measurementsHistory,
+      };
+
+    case ActionTypes.APPEND_WORKOUT_HISTORY: {
+      const existingIds = new Set(state.workoutHistory.map(item => item.id));
+      const newEntries = (action.payload.entries || []).filter(
+        item => !existingIds.has(item.id)
+      );
+      return {
+        ...state,
+        workoutHistory: [...state.workoutHistory, ...newEntries],
+        totalWorkoutHistoryCount:
+          action.payload.totalCount ?? state.totalWorkoutHistoryCount,
+      };
+    }
+
     default:
       return state;
   }
@@ -558,6 +607,31 @@ export function PlayerProvider({ children }) {
     }
   }, [state.showLevelUp]);
 
+  const loadSQLiteHistory = useCallback(async () => {
+    try {
+      await migrateDatabase();
+      await migrateHistoryFromMMKV();
+      const [workoutHistory, totalWorkoutHistoryCount, weightHistory, measurementsHistory] =
+        await Promise.all([
+          getWorkoutHistory({ limit: HISTORY_PAGE_SIZE, offset: 0 }),
+          getWorkoutHistoryCount(),
+          getWeightHistory(),
+          getMeasurementHistory(),
+        ]);
+      dispatch({
+        type: ActionTypes.SET_HISTORY,
+        payload: {
+          workoutHistory,
+          totalWorkoutHistoryCount,
+          weightHistory,
+          measurementsHistory,
+        },
+      });
+    } catch (e) {
+      console.error('Failed to load SQLite history:', e);
+    }
+  }, []);
+
   const loadState = () => {
     const applyParsed = (parsed) => {
       const migrated = migrateState(parsed);
@@ -579,6 +653,7 @@ export function PlayerProvider({ children }) {
         if (backup) {
           applyParsed(JSON.parse(backup));
           storage.set(STORAGE_KEY, backup); // restore primary
+          loadSQLiteHistory();
           return;
         }
       } catch (backupErr) {
@@ -586,9 +661,10 @@ export function PlayerProvider({ children }) {
       }
       dispatch({ type: ActionTypes.LOAD_STATE, payload: {} });
     }
+    loadSQLiteHistory();
   };
 
-  /** Strips transient UI fields before persisting. */
+  /** Strips transient UI fields and SQLite-backed history arrays before persisting to MMKV. */
   const prepareSavePayload = (currentState) => {
     const toSave = { ...currentState };
     delete toSave.isLoaded;
@@ -597,6 +673,10 @@ export function PlayerProvider({ children }) {
     delete toSave.xpToasts;
     delete toSave.workoutCompletionData;
     delete toSave.streakMilestoneData;
+    delete toSave.workoutHistory;
+    delete toSave.totalWorkoutHistoryCount;
+    delete toSave.weightHistory;
+    delete toSave.measurementsHistory;
     return toSave;
   };
 
@@ -722,9 +802,19 @@ export function PlayerProvider({ children }) {
       });
       // Apply total XP
       gainXP(state.activeWorkout.xpEarned);
+
+      const historyEntry = buildWorkoutHistoryEntry(
+        state.activeWorkout,
+        state.settings?.weightUnit || 'kg',
+      );
+      insertWorkoutHistoryEntry(historyEntry).catch((e) => {
+        console.error('Failed to save workout session to SQLite:', e);
+      });
+      dispatch({ type: ActionTypes.FINISH_WORKOUT, payload: { historyEntry } });
+      return;
     }
     dispatch({ type: ActionTypes.FINISH_WORKOUT });
-  }, [state.activeWorkout, gainXP, gainStatXP]);
+  }, [state.activeWorkout, state.settings?.weightUnit, gainXP, gainStatXP]);
 
   const cancelWorkout = useCallback(() => {
     SoundManager.playTap();
@@ -752,6 +842,9 @@ export function PlayerProvider({ children }) {
   const logWeight = useCallback((weight, unit = 'kg', date) => {
     const today = date || getTodayString();
     SoundManager.playLevelUp();
+    upsertWeightHistoryEntry({ weight, unit, date: today }).catch((e) => {
+      console.error('Failed to save weight entry to SQLite:', e);
+    });
     dispatch({
       type: ActionTypes.LOG_WEIGHT,
       payload: { weight, unit, date: today }
@@ -761,6 +854,9 @@ export function PlayerProvider({ children }) {
   const logMeasurement = useCallback((measurements, unit = 'cm', date) => {
     const today = date || getTodayString();
     SoundManager.playTap();
+    upsertMeasurementHistoryEntry({ ...measurements, unit, date: today }).catch((e) => {
+      console.error('Failed to save measurement entry to SQLite:', e);
+    });
     dispatch({
       type: ActionTypes.LOG_MEASUREMENT,
       payload: { ...measurements, unit, date: today },
@@ -788,10 +884,32 @@ export function PlayerProvider({ children }) {
     dispatch({ type: ActionTypes.SET_GYM_LOCATION, payload: location });
   }, []);
 
+  const loadingMoreHistoryRef = useRef(false);
+  const loadMoreWorkoutHistory = useCallback(async () => {
+    if (loadingMoreHistoryRef.current) return;
+    if (state.workoutHistory.length >= (state.totalWorkoutHistoryCount || 0)) return;
+    loadingMoreHistoryRef.current = true;
+    try {
+      const [entries, totalCount] = await Promise.all([
+        getWorkoutHistory({ limit: HISTORY_PAGE_SIZE, offset: state.workoutHistory.length }),
+        getWorkoutHistoryCount(),
+      ]);
+      dispatch({
+        type: ActionTypes.APPEND_WORKOUT_HISTORY,
+        payload: { entries, totalCount },
+      });
+    } catch (e) {
+      console.error('Failed to load more workout history:', e);
+    } finally {
+      loadingMoreHistoryRef.current = false;
+    }
+  }, [state.workoutHistory.length, state.totalWorkoutHistoryCount]);
+
   const resetAll = useCallback(() => {
     try {
       storage.delete(STORAGE_KEY);
       storage.delete(BACKUP_KEY);
+      clearAllHistory().catch((e) => console.error('Failed to clear SQLite history:', e));
       dispatch({ type: ActionTypes.RESET_ALL });
     } catch (e) {
       console.error('Failed to reset:', e);
@@ -802,6 +920,14 @@ export function PlayerProvider({ children }) {
     try {
       const payload = prepareSavePayload(state);
       delete payload.activeWorkout; // don't export in-progress workout
+      const [workoutHistory, weightHistory, measurementsHistory] = await Promise.all([
+        getWorkoutHistory({ limit: 100000, offset: 0 }),
+        getWeightHistory({ limit: 100000, offset: 0 }),
+        getMeasurementHistory({ limit: 100000, offset: 0 }),
+      ]);
+      payload.workoutHistory = workoutHistory;
+      payload.weightHistory = weightHistory;
+      payload.measurementsHistory = measurementsHistory;
       const json    = JSON.stringify(payload, null, 2);
       const fileUri = FileSystem.documentDirectory + 'solo-leveling-backup.json';
       await FileSystem.writeAsStringAsync(fileUri, json);
@@ -830,12 +956,30 @@ export function PlayerProvider({ children }) {
           {
             text: 'Restore',
             style: 'destructive',
-            onPress: () => {
-              const migrated  = migrateState(parsed);
-              const saveJson  = JSON.stringify(migrated);
+            onPress: async () => {
+              const migrated = migrateState(parsed);
+              const mmkvPayload = prepareSavePayload(migrated);
+              const saveJson = JSON.stringify(mmkvPayload);
               storage.set(STORAGE_KEY, saveJson);
-              storage.set(BACKUP_KEY,  saveJson);
-              dispatch({ type: ActionTypes.LOAD_STATE, payload: migrated });
+              storage.set(BACKUP_KEY, saveJson);
+              try {
+                await replaceAllHistory({
+                  workoutHistory: migrated.workoutHistory,
+                  weightHistory: migrated.weightHistory,
+                  measurementsHistory: migrated.measurementsHistory,
+                });
+              } catch (dbErr) {
+                console.error('Failed to restore SQLite history:', dbErr);
+              }
+              dispatch({
+                type: ActionTypes.LOAD_STATE,
+                payload: {
+                  ...migrated,
+                  totalWorkoutHistoryCount: Array.isArray(migrated.workoutHistory)
+                    ? migrated.workoutHistory.length
+                    : 0,
+                },
+              });
               showNavigationAlert('Restored', 'Your hunter data has been restored successfully.');
             },
           },
@@ -945,9 +1089,14 @@ export function PlayerProvider({ children }) {
 
   const resolvedTheme = themeMode === 'auto' ? autoTheme : themeMode;
 
+  const hasMoreWorkoutHistory =
+    state.workoutHistory.length < (state.totalWorkoutHistoryCount || 0);
+
   const value = useMemo(() => ({
     ...state,
     resolvedTheme,
+    hasMoreWorkoutHistory,
+    loadMoreWorkoutHistory,
     weightHistory: state.weightHistory || [],
     measurementsHistory: state.measurementsHistory || [],
     gainXP,
@@ -972,7 +1121,7 @@ export function PlayerProvider({ children }) {
     resetAll,
     exportData,
     importData,
-  }), [state, gainXP, gainStatXP, completeQuest, startWorkout,
+  }), [state, hasMoreWorkoutHistory, loadMoreWorkoutHistory, gainXP, gainStatXP, completeQuest, startWorkout,
     addExerciseToWorkout, removeExerciseFromWorkout, completeExerciseSet,
     setExerciseWeight, setExerciseCardioParams, finishWorkout, cancelWorkout,
     dismissLevelUp, dismissWorkoutComplete, dismissStreakMilestone, setPlayerName,

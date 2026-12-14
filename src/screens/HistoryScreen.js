@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useMemo } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, StyleSheet } from 'react-native';
 
 // Third-party
 import Svg, {
@@ -60,7 +60,7 @@ const BAR_RADIUS = 3;
  * Purple gradient bars match the Shadow Army theme; today is highlighted in gold.
  * @param { Array<{ date: string, xpEarned: number }> } workoutHistory - Workout entries with date and XP
  */
-function XPBarChart({ workoutHistory }) {
+const XPBarChart = React.memo(function XPBarChart({ workoutHistory }) {
   const chartStyles = useShapeStyles(makeChartStyles);
   // Build daily XP map for the last CHART_DAYS days
   const { dailyData, maxXP, totalXP } = useMemo(() => {
@@ -194,7 +194,7 @@ function XPBarChart({ workoutHistory }) {
       </View>
     </View>
   );
-}
+});
 
 const makeChartStyles = () => StyleSheet.create({
   container: {
@@ -300,7 +300,7 @@ const TIME_CHART_HEIGHT = 120;
  * Green gradient bars; today is highlighted in gold.
  * @param { Array<{ date: string, duration: number }> } workoutHistory - Entries with date and duration (ms)
  */
-function WorkoutTimeChart({ workoutHistory }) {
+const WorkoutTimeChart = React.memo(function WorkoutTimeChart({ workoutHistory }) {
   const timeChartStyles = useShapeStyles(makeTimeChartStyles);
   const { dailyData, maxMinutes, totalMinutes } = useMemo(() => {
     const map = {};
@@ -435,7 +435,7 @@ function WorkoutTimeChart({ workoutHistory }) {
       </View>
     </View>
   );
-}
+});
 
 const makeTimeChartStyles = () => StyleSheet.create({
   container: {
@@ -540,7 +540,16 @@ WorkoutTimeChart.propTypes = {
  * and an XP-per-day bar chart for the last 14 days.
  */
 export default function HistoryScreen() {
-  const { workoutHistory, totalWorkouts, currentStreak, bestStreak, settings } = usePlayer();
+  const {
+    workoutHistory,
+    totalWorkouts,
+    totalWorkoutHistoryCount,
+    hasMoreWorkoutHistory,
+    loadMoreWorkoutHistory,
+    currentStreak,
+    bestStreak,
+    settings,
+  } = usePlayer();
   const animationsEnabled = settings?.animationsEnabled ?? true;
   const styles = useShapeStyles(makeStyles);
 
@@ -556,8 +565,15 @@ export default function HistoryScreen() {
     });
   }, []);
   const INITIAL_ITEMS = 10;
-  const visibleHistory = showAllHistory ? workoutHistory : workoutHistory.slice(0, INITIAL_ITEMS);
-  const hasMore = workoutHistory.length > INITIAL_ITEMS;
+  const visibleHistory = useMemo(
+    () => (showAllHistory ? workoutHistory : workoutHistory.slice(0, INITIAL_ITEMS)),
+    [showAllHistory, workoutHistory],
+  );
+  const totalCount = Math.max(workoutHistory.length, totalWorkoutHistoryCount || 0);
+  const remainingCount = showAllHistory
+    ? Math.max(0, totalCount - workoutHistory.length)
+    : Math.max(0, totalCount - INITIAL_ITEMS);
+  const hasMore = (!showAllHistory && totalCount > INITIAL_ITEMS) || hasMoreWorkoutHistory;
 
   const formatDuration = (ms) => {
     const mins = Math.floor(ms / 60000);
@@ -667,8 +683,22 @@ export default function HistoryScreen() {
     );
   };
 
-  return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+  const handleShowMore = useCallback(() => {
+    if (!showAllHistory) {
+      setShowAllHistory(true);
+    } else if (hasMoreWorkoutHistory) {
+      loadMoreWorkoutHistory();
+    }
+  }, [showAllHistory, hasMoreWorkoutHistory, loadMoreWorkoutHistory]);
+
+  const handleEndReached = useCallback(() => {
+    if (showAllHistory && hasMoreWorkoutHistory) {
+      loadMoreWorkoutHistory();
+    }
+  }, [showAllHistory, hasMoreWorkoutHistory, loadMoreWorkoutHistory]);
+
+  const listHeader = useMemo(() => (
+    <>
       {/* Header */}
       <SystemPanel glowColor={COLORS.accentDark}>
         <View style={styles.header}>
@@ -700,31 +730,52 @@ export default function HistoryScreen() {
       {/* Workout Time Per Day Chart */}
       <WorkoutTimeChart workoutHistory={workoutHistory} />
 
-      {/* History List */}
-      {workoutHistory.length === 0 ? (
-        <View style={styles.emptyState}>
-          <MaterialCommunityIcons name="sword-cross" size={48} color={COLORS.textMuted} />
-          <Text style={styles.emptyTitle}>No Battle Records</Text>
-          <Text style={styles.emptySubtitle}>Complete your first dungeon to build your shadow army</Text>
-        </View>
-      ) : (
-        <View style={styles.historyList}>
-          <Text style={styles.listTitle}>BATTLE LOG</Text>
-          {visibleHistory.map((entry, index) => renderWorkoutItem(entry, index))}
-          {hasMore && !showAllHistory && (
-            <TouchableOpacity
-              style={styles.showMoreBtn}
-              onPress={() => setShowAllHistory(true)}
-            >
-              <Text style={styles.showMoreText}>
-                Show {workoutHistory.length - INITIAL_ITEMS} more battles
-              </Text>
-              <MaterialCommunityIcons name="chevron-down" size={18} color={COLORS.accent} />
-            </TouchableOpacity>
-          )}
-        </View>
+      {workoutHistory.length > 0 && (
+        <Text style={styles.listTitle}>BATTLE LOG</Text>
       )}
-    </ScrollView>
+    </>
+  ), [styles, animationsEnabled, totalWorkouts, currentStreak, bestStreak, workoutHistory]);
+
+  const listEmpty = useMemo(() => (
+    <View style={styles.emptyState}>
+      <MaterialCommunityIcons name="sword-cross" size={48} color={COLORS.textMuted} />
+      <Text style={styles.emptyTitle}>No Battle Records</Text>
+      <Text style={styles.emptySubtitle}>Complete your first dungeon to build your shadow army</Text>
+    </View>
+  ), [styles]);
+
+  const listFooter = useMemo(() => {
+    if (!hasMore || remainingCount <= 0) return null;
+    return (
+      <TouchableOpacity
+        style={styles.showMoreBtn}
+        onPress={handleShowMore}
+      >
+        <Text style={styles.showMoreText}>
+          Show {remainingCount} more battles
+        </Text>
+        <MaterialCommunityIcons name="chevron-down" size={18} color={COLORS.accent} />
+      </TouchableOpacity>
+    );
+  }, [hasMore, remainingCount, handleShowMore, styles]);
+
+  return (
+    <FlatList
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      data={visibleHistory}
+      keyExtractor={(item) => item.id}
+      renderItem={({ item, index }) => renderWorkoutItem(item, index)}
+      ListHeaderComponent={listHeader}
+      ListEmptyComponent={listEmpty}
+      ListFooterComponent={listFooter}
+      onEndReached={handleEndReached}
+      onEndReachedThreshold={0.4}
+      initialNumToRender={10}
+      maxToRenderPerBatch={10}
+      windowSize={5}
+      removeClippedSubviews
+    />
   );
 }
 

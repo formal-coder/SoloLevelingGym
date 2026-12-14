@@ -17,6 +17,8 @@ export type MigrationStatus = {
   weightEntriesMigrated: number;
   /** Number of workout sessions migrated in the last successful run. */
   workoutSessionsMigrated: number;
+  /** Number of measurement entries migrated in the last successful run. */
+  measurementEntriesMigrated: number;
 };
 
 const defaultStatus: MigrationStatus = {
@@ -27,6 +29,7 @@ const defaultStatus: MigrationStatus = {
   errorMessage: null,
   weightEntriesMigrated: 0,
   workoutSessionsMigrated: 0,
+  measurementEntriesMigrated: 0,
 };
 
 export function getMigrationStatus(): MigrationStatus {
@@ -55,7 +58,11 @@ export function markMigrationAttempted(): void {
   });
 }
 
-export function markMigrationSucceeded(weightEntries: number, workoutSessions: number): void {
+export function markMigrationSucceeded(
+  weightEntries: number,
+  workoutSessions: number,
+  measurementEntries = 0,
+): void {
   const now = new Date().toISOString();
   saveMigrationStatus({
     attempted: true,
@@ -65,6 +72,7 @@ export function markMigrationSucceeded(weightEntries: number, workoutSessions: n
     errorMessage: null,
     weightEntriesMigrated: weightEntries,
     workoutSessionsMigrated: workoutSessions,
+    measurementEntriesMigrated: measurementEntries,
   });
 }
 
