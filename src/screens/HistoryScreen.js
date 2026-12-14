@@ -16,7 +16,6 @@ import { COLORS, STAT_COLORS, FONTS, FONT_SIZES, SPACING, BORDER_RADIUS } from '
 import { usePlayer } from '../store/PlayerContext';
 import useShapeStyles from '../utils/useShapeStyles';
 import { toLocalDateString } from '../utils/quests';
-import { getRecentWorkoutHistory } from '../db';
 
 // Components
 import SystemPanel from '../components/SystemPanel';
@@ -88,8 +87,6 @@ const XPBarChart = React.memo(function XPBarChart({ workoutHistory }) {
     const total = days.reduce((s, d) => s + d.xp, 0);
     return { dailyData: days, maxXP: max, totalXP: total };
   }, [workoutHistory]);
-
-  if (workoutHistory.length === 0) return null;
 
   // Average XP per active day (days with > 0 XP)
   const activeDays = dailyData.filter(d => d.xp > 0).length;
@@ -327,8 +324,6 @@ const WorkoutTimeChart = React.memo(function WorkoutTimeChart({ workoutHistory }
     return { dailyData: days, maxMinutes: max, totalMinutes: total };
   }, [workoutHistory]);
 
-  if (workoutHistory.length === 0) return null;
-
   const activeDays = dailyData.filter(d => d.mins > 0).length;
   const avgMinutes = activeDays > 0 ? Math.round(totalMinutes / activeDays) : 0;
 
@@ -554,16 +549,6 @@ export default function HistoryScreen() {
   } = usePlayer();
   const animationsEnabled = settings?.animationsEnabled ?? true;
   const styles = useShapeStyles(makeStyles);
-  const [chartHistory, setChartHistory] = useState([]);
-
-  React.useEffect(() => {
-    let active = true;
-    getRecentWorkoutHistory(CHART_DAYS)
-      .then((entries) => { if (active) setChartHistory(entries); })
-      .catch((error) => console.error('Failed to load workout chart history:', error));
-    return () => { active = false; };
-  }, [workoutHistory.length]);
-
   const [showAllHistory, setShowAllHistory] = useState(false);
   // Ids of battle cards currently expanded to show start/end times.
   const [expandedIds, setExpandedIds] = useState(() => new Set());
@@ -736,10 +721,10 @@ export default function HistoryScreen() {
       </View>
 
       {/* XP Per Day Chart */}
-      <XPBarChart workoutHistory={chartHistory} />
+      <XPBarChart workoutHistory={workoutHistory} />
 
       {/* Workout Time Per Day Chart */}
-      <WorkoutTimeChart workoutHistory={chartHistory} />
+      <WorkoutTimeChart workoutHistory={workoutHistory} />
 
       {workoutHistory.length > 0 && (
         <Text style={styles.listTitle}>BATTLE LOG</Text>
