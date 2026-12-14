@@ -16,6 +16,7 @@ import { COLORS, STAT_COLORS, FONTS, FONT_SIZES, SPACING, BORDER_RADIUS } from '
 import { usePlayer } from '../store/PlayerContext';
 import useShapeStyles from '../utils/useShapeStyles';
 import { toLocalDateString } from '../utils/quests';
+import { getWorkoutHistory } from '../db';
 
 // Components
 import SystemPanel from '../components/SystemPanel';
@@ -68,7 +69,10 @@ const XPBarChart = React.memo(function XPBarChart({ workoutHistory }) {
     const map = {};
     // Aggregate XP per date
     workoutHistory.forEach(w => {
-      map[w.date] = (map[w.date] || 0) + (w.xpEarned || 0);
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(w.date || '')
+        ? w.date
+        : toLocalDateString(new Date(w.startTime));
+      map[date] = (map[date] || 0) + (w.xpEarned || 0);
     });
 
     // Build array for last N days (oldest → newest)
@@ -305,7 +309,10 @@ const WorkoutTimeChart = React.memo(function WorkoutTimeChart({ workoutHistory }
     const map = {};
     workoutHistory.forEach(w => {
       const mins = Math.round((w.duration || 0) / 60000);
-      map[w.date] = (map[w.date] || 0) + mins;
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(w.date || '')
+        ? w.date
+        : toLocalDateString(new Date(w.startTime));
+      map[date] = (map[date] || 0) + mins;
     });
 
     const days = [];
@@ -549,6 +556,16 @@ export default function HistoryScreen() {
   } = usePlayer();
   const animationsEnabled = settings?.animationsEnabled ?? true;
   const styles = useShapeStyles(makeStyles);
+  const [chartHistory, setChartHistory] = useState([]);
+
+  React.useEffect(() => {
+    let active = true;
+    getWorkoutHistory({ limit: 100000, offset: 0 })
+      .then((entries) => { if (active) setChartHistory(entries); })
+      .catch((error) => console.error('Failed to load workout chart history:', error));
+    return () => { active = false; };
+  }, [workoutHistory]);
+  const chartData = chartHistory.length > 0 ? chartHistory : workoutHistory;
   const [showAllHistory, setShowAllHistory] = useState(false);
   // Ids of battle cards currently expanded to show start/end times.
   const [expandedIds, setExpandedIds] = useState(() => new Set());
@@ -721,10 +738,10 @@ export default function HistoryScreen() {
       </View>
 
       {/* XP Per Day Chart */}
-      <XPBarChart workoutHistory={workoutHistory} />
+      <XPBarChart workoutHistory={chartData} />
 
       {/* Workout Time Per Day Chart */}
-      <WorkoutTimeChart workoutHistory={workoutHistory} />
+      <WorkoutTimeChart workoutHistory={chartData} />
 
       {workoutHistory.length > 0 && (
         <Text style={styles.listTitle}>BATTLE LOG</Text>

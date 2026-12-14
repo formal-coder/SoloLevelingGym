@@ -247,9 +247,8 @@ export async function checkForOTAUpdate(onProgress) {
     }
 
     console.log('[OTA] Bundle downloaded successfully.');
-
-    // Leave the downloaded bundle staged. It will take effect on the next
-    // app launch, without interrupting the current session.
+    console.log('[OTA] Reloading app to apply the downloaded bundle.');
+    await HotUpdater.reload();
 
     console.log('[OTA] ─────────────────────────────────────────────────────────');
     return { status: 'UPDATED', message: `Update ${updateInfo.id} downloaded` };
