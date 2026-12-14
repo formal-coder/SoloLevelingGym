@@ -57,6 +57,35 @@ const CHART_DAYS = 14;
 const BAR_CHART_HEIGHT = 120;
 const BAR_RADIUS = 3;
 
+function getWorkoutLocalDate(workout) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(workout.date || '')) {
+    const [year, month, day] = workout.date.split('-').map(Number);
+    return new Date(year, month - 1, day);
+  }
+  const timestamp = Number(workout.startTime);
+  return Number.isFinite(timestamp) && timestamp > 0 ? new Date(timestamp) : null;
+}
+
+function getChartEndDate(workoutHistory) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const firstVisibleDay = new Date(today);
+  firstVisibleDay.setDate(firstVisibleDay.getDate() - CHART_DAYS + 1);
+  const hasRecentWorkouts = workoutHistory.some((workout) => {
+    const date = getWorkoutLocalDate(workout);
+    return date && date >= firstVisibleDay && date <= today;
+  });
+  if (hasRecentWorkouts) return today;
+
+  const latestWorkoutDate = workoutHistory.reduce((latest, workout) => {
+    const date = getWorkoutLocalDate(workout);
+    if (!date) return latest;
+    date.setHours(0, 0, 0, 0);
+    return !latest || date > latest ? date : latest;
+  }, null);
+  return latestWorkoutDate || today;
+}
+
 /**
  * SVG bar chart showing XP earned per day for the last 14 days.
  * Purple gradient bars match the Shadow Army theme; today is highlighted in gold.
@@ -69,22 +98,22 @@ const XPBarChart = React.memo(function XPBarChart({ workoutHistory }) {
     const map = {};
     // Aggregate XP per date
     workoutHistory.forEach(w => {
-      const date = /^\d{4}-\d{2}-\d{2}$/.test(w.date || '')
-        ? w.date
-        : toLocalDateString(new Date(w.startTime));
+      const workoutDate = getWorkoutLocalDate(w);
+      if (!workoutDate) return;
+      const date = toLocalDateString(workoutDate);
       map[date] = (map[date] || 0) + (w.xpEarned || 0);
     });
 
     // Build array for last N days (oldest → newest)
     const days = [];
-    const today = new Date();
+    const periodEnd = getChartEndDate(workoutHistory);
     for (let i = CHART_DAYS - 1; i >= 0; i--) {
-      const d = new Date(today);
+      const d = new Date(periodEnd);
       d.setDate(d.getDate() - i);
       const dateStr = toLocalDateString(d);
       const dayLabel = d.toLocaleDateString('en-US', { weekday: 'narrow' }); // M, T, W…
       const xp = map[dateStr] || 0;
-      days.push({ dateStr, dayLabel, xp, isToday: i === 0 });
+      days.push({ dateStr, dayLabel, xp, isToday: dateStr === toLocalDateString(new Date()) });
     }
 
     const max = Math.max(...days.map(d => d.xp), 1);
@@ -190,7 +219,7 @@ const XPBarChart = React.memo(function XPBarChart({ workoutHistory }) {
 
       {/* Footer summary */}
       <View style={chartStyles.footerRow}>
-        <Text style={chartStyles.footerLabel}>Last {CHART_DAYS} days</Text>
+        <Text style={chartStyles.footerLabel}>14-day period ending {dailyData[dailyData.length - 1]?.dateStr}</Text>
         <Text style={chartStyles.footerValue}>
           {totalXP} <Text style={chartStyles.footerUnit}>XP total</Text>
         </Text>
@@ -309,21 +338,21 @@ const WorkoutTimeChart = React.memo(function WorkoutTimeChart({ workoutHistory }
     const map = {};
     workoutHistory.forEach(w => {
       const mins = Math.round((w.duration || 0) / 60000);
-      const date = /^\d{4}-\d{2}-\d{2}$/.test(w.date || '')
-        ? w.date
-        : toLocalDateString(new Date(w.startTime));
+      const workoutDate = getWorkoutLocalDate(w);
+      if (!workoutDate) return;
+      const date = toLocalDateString(workoutDate);
       map[date] = (map[date] || 0) + mins;
     });
 
     const days = [];
-    const today = new Date();
+    const periodEnd = getChartEndDate(workoutHistory);
     for (let i = CHART_DAYS - 1; i >= 0; i--) {
-      const d = new Date(today);
+      const d = new Date(periodEnd);
       d.setDate(d.getDate() - i);
       const dateStr = toLocalDateString(d);
       const dayLabel = d.toLocaleDateString('en-US', { weekday: 'narrow' });
       const mins = map[dateStr] || 0;
-      days.push({ dateStr, dayLabel, mins, isToday: i === 0 });
+      days.push({ dateStr, dayLabel, mins, isToday: dateStr === toLocalDateString(new Date()) });
     }
 
     const max = Math.max(...days.map(d => d.mins), 1);
@@ -432,7 +461,7 @@ const WorkoutTimeChart = React.memo(function WorkoutTimeChart({ workoutHistory }
 
       {/* Footer summary */}
       <View style={timeChartStyles.footerRow}>
-        <Text style={timeChartStyles.footerLabel}>Last {CHART_DAYS} days</Text>
+        <Text style={timeChartStyles.footerLabel}>14-day period ending {dailyData[dailyData.length - 1]?.dateStr}</Text>
         <Text style={timeChartStyles.footerValue}>
           {formatDur(totalMinutes)} <Text style={timeChartStyles.footerUnit}>total</Text>
         </Text>
