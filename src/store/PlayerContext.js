@@ -10,14 +10,6 @@ import { matchedMilestone } from '../components/StreakMilestoneOverlay';
 import SoundManager from '../utils/SoundManager';
 import { showNavigationAlert } from '../utils/navigationAlerts';
 import {
-  DEFAULT_THEME_LOWER_LUX,
-  DEFAULT_THEME_UPPER_LUX,
-  normalizeLuxThresholds,
-  clampLowerLux,
-  clampUpperLux,
-  resolveAutoThemeTarget,
-} from '../utils/themeThresholds';
-import {
   migrateDatabase,
   migrateHistoryFromMMKV,
   getWorkoutHistory,
@@ -31,9 +23,12 @@ import {
 
 const STORAGE_KEY = '@solo_leveling_gym';
 const BACKUP_KEY  = '@solo_leveling_gym_backup';
-const CURRENT_SCHEMA_VERSION = 6;
+const CURRENT_SCHEMA_VERSION = 5;
 const HISTORY_PAGE_SIZE = 50;
 
+// 0–400 lux reference scale: 20% (80 lux) -> dark, 75% (300 lux) -> light
+const LUX_DARK_THRESHOLD = 80;
+const LUX_LIGHT_THRESHOLD = 300;
 const LUX_DEBOUNCE_MS = 1000;
 
 /**
@@ -95,21 +90,6 @@ export function migrateState(raw) {
     };
     state.schemaVersion = 5;
     version = 5;
-  }
-
-  // v5 → v6: add configurable auto-theme lux thresholds to settings.
-  if (version < 6) {
-    const normalizedLux = normalizeLuxThresholds(
-      state.settings.themeLowerLux,
-      state.settings.themeUpperLux
-    );
-    state.settings = {
-      ...state.settings,
-      themeLowerLux: normalizedLux.lower,
-      themeUpperLux: normalizedLux.upper,
-    };
-    state.schemaVersion = 6;
-    version = 6;
   }
 
   return state;
@@ -174,8 +154,6 @@ const initialState = {
     geofenceEnabled: true,
     shapeMode: 'rounded',
     themeMode: 'dark',
-    themeLowerLux: DEFAULT_THEME_LOWER_LUX,
-    themeUpperLux: DEFAULT_THEME_UPPER_LUX,
   },
 
   // Schema version
@@ -556,28 +534,6 @@ export function playerReducer(state, action) {
 
     case ActionTypes.SET_SETTING: {
       const { key, value } = action.payload;
-      if (key === 'themeLowerLux') {
-        const clamped = clampLowerLux(value, state.settings?.themeUpperLux);
-        if (clamped === null) return state;
-        return {
-          ...state,
-          settings: {
-            ...state.settings,
-            themeLowerLux: clamped,
-          },
-        };
-      }
-      if (key === 'themeUpperLux') {
-        const clamped = clampUpperLux(value, state.settings?.themeLowerLux);
-        if (clamped === null) return state;
-        return {
-          ...state,
-          settings: {
-            ...state.settings,
-            themeUpperLux: clamped,
-          },
-        };
-      }
       return {
         ...state,
         settings: {
@@ -990,15 +946,9 @@ export function PlayerProvider({ children }) {
   }, [state]);
 
   const themeMode = state.settings?.themeMode ?? 'dark';
-  const { lower: themeLowerLux, upper: themeUpperLux } = normalizeLuxThresholds(
-    state.settings?.themeLowerLux,
-    state.settings?.themeUpperLux
-  );
   const [autoTheme, setAutoTheme] = useState('dark');
   const autoThemeRef = useRef('dark');
   const prevThemeModeRef = useRef(themeMode);
-  const luxThresholdsRef = useRef({ lower: themeLowerLux, upper: themeUpperLux });
-  const lastLuxRef = useRef(null);
   const pendingTimerRef = useRef(null);
   const pendingTargetRef = useRef(null);
 
@@ -1025,43 +975,9 @@ export function PlayerProvider({ children }) {
     }
   }, []);
 
-  const evaluateIlluminance = useCallback((illuminance, isActive = () => true) => {
-    if (typeof illuminance !== 'number' || !Number.isFinite(illuminance)) return;
-    const { lower, upper } = luxThresholdsRef.current;
-    const target = resolveAutoThemeTarget(autoThemeRef.current, illuminance, lower, upper);
-
-    if (!target) {
-      // Inside hysteresis band — stay on the current theme and cancel any pending switch
-      clearPendingThemeSwitch();
-      return;
-    }
-
-    if (pendingTargetRef.current === target) return;
-    clearPendingThemeSwitch();
-    pendingTargetRef.current = target;
-    pendingTimerRef.current = setTimeout(() => {
-      pendingTimerRef.current = null;
-      pendingTargetRef.current = null;
-      if (isActive()) {
-        autoThemeRef.current = target;
-        setAutoTheme(target);
-      }
-    }, LUX_DEBOUNCE_MS);
-  }, [clearPendingThemeSwitch]);
-
-  // Keep threshold ref synced and immediately re-evaluate the last sensor reading
-  // when thresholds are edited while auto theme is active.
-  useEffect(() => {
-    luxThresholdsRef.current = { lower: themeLowerLux, upper: themeUpperLux };
-    if (themeMode === 'auto' && lastLuxRef.current !== null) {
-      evaluateIlluminance(lastLuxRef.current);
-    }
-  }, [themeLowerLux, themeUpperLux, themeMode, evaluateIlluminance]);
-
   // Ambient light sensor listener when themeMode === 'auto'
   useEffect(() => {
     if (themeMode !== 'auto') {
-      lastLuxRef.current = null;
       clearPendingThemeSwitch();
       return;
     }
@@ -1078,8 +994,31 @@ export function PlayerProvider({ children }) {
         LightSensor.setUpdateInterval(500);
         subscription = LightSensor.addListener(({ illuminance }) => {
           if (typeof illuminance !== 'number' || !Number.isFinite(illuminance)) return;
-          lastLuxRef.current = illuminance;
-          evaluateIlluminance(illuminance, () => isMounted);
+          const current = autoThemeRef.current;
+          let target = null;
+          if (current !== 'light' && illuminance >= LUX_LIGHT_THRESHOLD) {
+            target = 'light';
+          } else if (current === 'light' && illuminance <= LUX_DARK_THRESHOLD) {
+            target = 'dark';
+          }
+
+          if (!target) {
+            // Inside hysteresis band — stay on the current theme and cancel any pending switch
+            clearPendingThemeSwitch();
+            return;
+          }
+
+          if (pendingTargetRef.current === target) return;
+          clearPendingThemeSwitch();
+          pendingTargetRef.current = target;
+          pendingTimerRef.current = setTimeout(() => {
+            pendingTimerRef.current = null;
+            pendingTargetRef.current = null;
+            if (isMounted) {
+              autoThemeRef.current = target;
+              setAutoTheme(target);
+            }
+          }, LUX_DEBOUNCE_MS);
         });
       } catch {
         // Native sensor unavailable — keep current theme
@@ -1087,7 +1026,6 @@ export function PlayerProvider({ children }) {
     };
 
     const stopListening = () => {
-      lastLuxRef.current = null;
       clearPendingThemeSwitch();
       if (subscription) {
         subscription.remove();
@@ -1112,7 +1050,7 @@ export function PlayerProvider({ children }) {
       stopListening();
       appStateSub.remove();
     };
-  }, [themeMode, clearPendingThemeSwitch, evaluateIlluminance]);
+  }, [themeMode, clearPendingThemeSwitch]);
 
   const resolvedTheme = themeMode === 'auto' ? autoTheme : themeMode;
 

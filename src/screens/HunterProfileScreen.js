@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { View, Text, ScrollView, StyleSheet, Dimensions, TouchableOpacity, Switch, AppState, TextInput } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, Dimensions, TouchableOpacity, Switch, AppState } from 'react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, withDelay, Easing } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -7,15 +7,6 @@ import { useNavigation } from '@react-navigation/native';
 import { COLORS, STAT_COLORS, STAT_LABELS, STAT_DESCRIPTIONS, RANK_COLORS, FONTS, FONT_SIZES, SPACING, BORDER_RADIUS, SHADOWS, GRADIENTS } from '../theme';
 import { usePlayer } from '../store/PlayerContext';
 import useShapeStyles from '../utils/useShapeStyles';
-import {
-  MIN_THEME_LUX,
-  MAX_THEME_LUX,
-  MIN_LUX_GAP,
-  THEME_LUX_STEP,
-  normalizeLuxThresholds,
-  clampLowerLux,
-  clampUpperLux,
-} from '../utils/themeThresholds';
 import { getRequiredXP, getLevelProgress, getStatLevel, getStatProgress, RANK_TITLES } from '../utils/leveling';
 import SystemPanel from '../components/SystemPanel';
 import StatBar from '../components/StatBar';
@@ -68,45 +59,6 @@ export default function HunterProfileScreen() {
   const [isSettingGym, setIsSettingGym] = useState(false);
 
   const geofenceEnabled = settings?.geofenceEnabled ?? true;
-  const themeMode = settings?.themeMode ?? 'dark';
-  const { lower: themeLowerLux, upper: themeUpperLux } = normalizeLuxThresholds(
-    settings?.themeLowerLux,
-    settings?.themeUpperLux
-  );
-  const [lowerLuxDraft, setLowerLuxDraft] = useState(String(themeLowerLux));
-  const [upperLuxDraft, setUpperLuxDraft] = useState(String(themeUpperLux));
-
-  useEffect(() => {
-    setLowerLuxDraft(String(themeLowerLux));
-  }, [themeLowerLux]);
-
-  useEffect(() => {
-    setUpperLuxDraft(String(themeUpperLux));
-  }, [themeUpperLux]);
-
-  const commitLowerLux = useCallback((rawValue) => {
-    const clamped = clampLowerLux(rawValue, themeUpperLux);
-    if (clamped === null) {
-      setLowerLuxDraft(String(themeLowerLux));
-      return;
-    }
-    setLowerLuxDraft(String(clamped));
-    if (clamped !== themeLowerLux) {
-      updateSetting('themeLowerLux', clamped);
-    }
-  }, [themeLowerLux, themeUpperLux, updateSetting]);
-
-  const commitUpperLux = useCallback((rawValue) => {
-    const clamped = clampUpperLux(rawValue, themeLowerLux);
-    if (clamped === null) {
-      setUpperLuxDraft(String(themeUpperLux));
-      return;
-    }
-    setUpperLuxDraft(String(clamped));
-    if (clamped !== themeUpperLux) {
-      updateSetting('themeUpperLux', clamped);
-    }
-  }, [themeLowerLux, themeUpperLux, updateSetting]);
 
   // Refresh inside/outside status for the stored gym.
   const refreshGymStatus = async () => {
@@ -851,7 +803,7 @@ export default function HunterProfileScreen() {
                 { mode: 'light', label: 'Light' },
                 { mode: 'auto', label: 'Auto' },
               ].map(({ mode, label }) => {
-                const active = themeMode === mode;
+                const active = (settings?.themeMode ?? 'dark') === mode;
                 return (
                   <TouchableOpacity
                     key={mode}
@@ -865,112 +817,6 @@ export default function HunterProfileScreen() {
               })}
             </View>
           </View>
-
-          {themeMode === 'auto' && (
-            <>
-              <View style={styles.settingDivider} />
-
-              <View style={styles.settingRow}>
-                <View style={styles.settingInfo}>
-                  <MaterialCommunityIcons name="weather-sunny" size={20} color={COLORS.accent} />
-                  <View style={styles.settingTextWrap}>
-                    <Text style={styles.settingLabel}>Upper Threshold (Light)</Text>
-                    <Text style={styles.settingDesc}>Switch to light at ≥ {themeUpperLux} lux</Text>
-                  </View>
-                </View>
-                <View style={styles.thresholdStepper}>
-                  <TouchableOpacity
-                    style={[
-                      styles.thresholdStepBtn,
-                      themeUpperLux <= themeLowerLux + MIN_LUX_GAP && styles.thresholdStepBtnDisabled,
-                    ]}
-                    disabled={themeUpperLux <= themeLowerLux + MIN_LUX_GAP}
-                    onPress={() => commitUpperLux(themeUpperLux - THEME_LUX_STEP)}
-                    activeOpacity={0.75}
-                    accessibilityLabel="Decrease upper lux threshold"
-                  >
-                    <MaterialCommunityIcons name="minus" size={16} color={COLORS.textPrimary} />
-                  </TouchableOpacity>
-                  <TextInput
-                    style={styles.thresholdInput}
-                    value={upperLuxDraft}
-                    onChangeText={(text) => setUpperLuxDraft(text.replace(/[^0-9]/g, ''))}
-                    onEndEditing={() => commitUpperLux(upperLuxDraft)}
-                    onSubmitEditing={() => commitUpperLux(upperLuxDraft)}
-                    keyboardType="number-pad"
-                    returnKeyType="done"
-                    selectTextOnFocus
-                    accessibilityLabel="Upper lux threshold"
-                  />
-                  <TouchableOpacity
-                    style={[
-                      styles.thresholdStepBtn,
-                      themeUpperLux >= MAX_THEME_LUX && styles.thresholdStepBtnDisabled,
-                    ]}
-                    disabled={themeUpperLux >= MAX_THEME_LUX}
-                    onPress={() => commitUpperLux(themeUpperLux + THEME_LUX_STEP)}
-                    activeOpacity={0.75}
-                    accessibilityLabel="Increase upper lux threshold"
-                  >
-                    <MaterialCommunityIcons name="plus" size={16} color={COLORS.textPrimary} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              <View style={styles.settingDivider} />
-
-              <View style={styles.settingRow}>
-                <View style={styles.settingInfo}>
-                  <MaterialCommunityIcons name="weather-night" size={20} color={COLORS.accent} />
-                  <View style={styles.settingTextWrap}>
-                    <Text style={styles.settingLabel}>Lower Threshold (Dark)</Text>
-                    <Text style={styles.settingDesc}>Switch to dark at ≤ {themeLowerLux} lux</Text>
-                  </View>
-                </View>
-                <View style={styles.thresholdStepper}>
-                  <TouchableOpacity
-                    style={[
-                      styles.thresholdStepBtn,
-                      themeLowerLux <= MIN_THEME_LUX && styles.thresholdStepBtnDisabled,
-                    ]}
-                    disabled={themeLowerLux <= MIN_THEME_LUX}
-                    onPress={() => commitLowerLux(themeLowerLux - THEME_LUX_STEP)}
-                    activeOpacity={0.75}
-                    accessibilityLabel="Decrease lower lux threshold"
-                  >
-                    <MaterialCommunityIcons name="minus" size={16} color={COLORS.textPrimary} />
-                  </TouchableOpacity>
-                  <TextInput
-                    style={styles.thresholdInput}
-                    value={lowerLuxDraft}
-                    onChangeText={(text) => setLowerLuxDraft(text.replace(/[^0-9]/g, ''))}
-                    onEndEditing={() => commitLowerLux(lowerLuxDraft)}
-                    onSubmitEditing={() => commitLowerLux(lowerLuxDraft)}
-                    keyboardType="number-pad"
-                    returnKeyType="done"
-                    selectTextOnFocus
-                    accessibilityLabel="Lower lux threshold"
-                  />
-                  <TouchableOpacity
-                    style={[
-                      styles.thresholdStepBtn,
-                      themeLowerLux >= themeUpperLux - MIN_LUX_GAP && styles.thresholdStepBtnDisabled,
-                    ]}
-                    disabled={themeLowerLux >= themeUpperLux - MIN_LUX_GAP}
-                    onPress={() => commitLowerLux(themeLowerLux + THEME_LUX_STEP)}
-                    activeOpacity={0.75}
-                    accessibilityLabel="Increase lower lux threshold"
-                  >
-                    <MaterialCommunityIcons name="plus" size={16} color={COLORS.textPrimary} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              <Text style={styles.thresholdHint}>
-                Stays on current theme between {themeLowerLux} and {themeUpperLux} lux
-              </Text>
-            </>
-          )}
 
           <View style={styles.settingDivider} />
 
@@ -1495,41 +1341,6 @@ const makeStyles = () => StyleSheet.create({
   },
   unitBtnTextActive: {
     color: COLORS.background,
-  },
-  thresholdStepper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: BORDER_RADIUS.sm,
-    borderWidth: 1,
-    borderColor: COLORS.surfaceBorder,
-    overflow: 'hidden',
-    backgroundColor: COLORS.surface,
-  },
-  thresholdStepBtn: {
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    backgroundColor: COLORS.surfaceLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  thresholdStepBtnDisabled: {
-    opacity: 0.35,
-  },
-  thresholdInput: {
-    minWidth: SPACING.xxxl + SPACING.sm,
-    paddingHorizontal: SPACING.xs,
-    paddingVertical: SPACING.xs,
-    fontFamily: FONTS.bodySemiBold,
-    fontSize: FONT_SIZES.xs,
-    color: COLORS.textPrimary,
-    textAlign: 'center',
-  },
-  thresholdHint: {
-    fontFamily: FONTS.body,
-    fontSize: FONT_SIZES.xs,
-    color: COLORS.textMuted,
-    paddingHorizontal: SPACING.base,
-    paddingBottom: SPACING.md,
   },
 
   // Gym location / geofence panel
