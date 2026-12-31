@@ -81,6 +81,11 @@ npm-debug.*
 *.mobileprovision
 *.orig.*
 web-build/
+/dist/
+
+# Local agent tooling
+.claude/settings.local.json
+.claude/worktrees/
 
 # Configurations
 !env.js
