@@ -1,6 +1,5 @@
 // React Native
 import { Platform } from 'react-native';
-import { showNavigationAlert } from './navigationAlerts';
 
 // Third-party
 import { getVersion } from 'react-native-device-info';
@@ -248,22 +247,8 @@ export async function checkForOTAUpdate(onProgress) {
     }
 
     console.log('[OTA] Bundle downloaded successfully.');
-
-    // ── 5. Reload ─────────────────────────────────────────────────────────
-    if (updateInfo.shouldForceUpdate) {
-      console.log('[OTA] Force update — reloading now.');
-      await HotUpdater.reload();
-    } else {
-      console.log('[OTA] Soft update — prompting user to restart.');
-      showNavigationAlert(
-        '🔄 Update Downloaded',
-        'A new version has been downloaded. It will be applied when you restart the app.',
-        [
-          { text: 'Later', style: 'cancel' },
-          { text: 'Restart Now', onPress: () => HotUpdater.reload() },
-        ],
-      );
-    }
+    console.log('[OTA] Reloading app to apply the downloaded bundle.');
+    await HotUpdater.reload();
 
     console.log('[OTA] ─────────────────────────────────────────────────────────');
     return { status: 'UPDATED', message: `Update ${updateInfo.id} downloaded` };

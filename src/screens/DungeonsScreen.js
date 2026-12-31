@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { View, Text, ScrollView, FlatList, StyleSheet, TouchableOpacity, Modal } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useNavigation } from '@react-navigation/native';
 import { COLORS, STAT_COLORS, RANK_COLORS, FONTS, FONT_SIZES, SPACING, BORDER_RADIUS, LETTER_SPACING, LINE_HEIGHTS } from '../theme';
 import { DUNGEONS, getExercisesForDungeon } from '../data/exercises';
 import { usePlayer } from '../store/PlayerContext';
@@ -13,7 +13,7 @@ import SystemPanel from '../components/SystemPanel';
 import SoundManager from '../utils/SoundManager';
 
 export default function DungeonsScreen() {
-  const router = useRouter();
+  const navigation = useNavigation();
   const { startWorkout, workoutHistory, stats } = usePlayer();
   const styles = useShapeStyles(makeStyles);
   const [selectedDungeon, setSelectedDungeon] = useState(null);
@@ -50,7 +50,7 @@ export default function DungeonsScreen() {
     SoundManager.playDungeonEnter();
     startWorkout(exercises);
     closeDungeon();
-    router.push('/(tabs)/workout');
+    navigation.navigate('Workout');
   };
 
   return (
@@ -85,13 +85,13 @@ export default function DungeonsScreen() {
                   <MaterialCommunityIcons name="compass" size={14} color={COLORS.accent} />
                   <Text style={styles.suggestionBadgeText}>SYSTEM SUGGESTION</Text>
                 </View>
-                {suggestion.daysSinceLastWorked !== null && (
+                {suggestion.lastWorkoutDaysAgo !== null && suggestion.lastWorkoutDaysAgo !== undefined && (
                   <Text style={styles.suggestionDays}>
-                    {suggestion.daysSinceLastWorked === 0
-                      ? 'Today'
-                      : suggestion.daysSinceLastWorked === 1
-                      ? '1 day ago'
-                      : `${suggestion.daysSinceLastWorked}d ago`}
+                    {suggestion.lastWorkoutDaysAgo === 0
+                      ? 'Last workout today'
+                      : suggestion.lastWorkoutDaysAgo === 1
+                      ? 'Last workout yesterday'
+                      : `Last workout ${suggestion.lastWorkoutDaysAgo}d ago`}
                   </Text>
                 )}
               </View>
@@ -137,7 +137,7 @@ export default function DungeonsScreen() {
         {/* Stretching Entry Point */}
         <TouchableOpacity
           style={styles.stretchEntry}
-          onPress={() => router.push('/stretching')}
+          onPress={() => navigation.navigate('Stretching')}
           activeOpacity={0.8}
         >
           <LinearGradient

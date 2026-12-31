@@ -2,7 +2,7 @@
 // Analyses workout history to recommend which dungeon to do today
 // based on the Push / Pull / Legs (PPL) split rotation.
 
-import { DUNGEONS, PPL_ROTATION } from '../data/exercises';
+import { DUNGEONS, EXERCISES } from '../data/exercises';
 
 /**
  * Format a Date as YYYY-MM-DD in the device's local timezone.
@@ -15,6 +15,41 @@ const localDateString = (d) => {
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 };
+
+function getWorkoutLocalDate(entry) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(entry.date || '');
+  let date;
+  if (match) {
+    date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  } else {
+    const timestamp = Number(entry.endTime || entry.startTime);
+    date = Number.isFinite(timestamp) && timestamp > 0
+      ? new Date(timestamp)
+      : new Date(entry.date);
+  }
+  if (Number.isNaN(date.getTime())) return null;
+  date.setHours(0, 0, 0, 0);
+  return date;
+}
+
+function getWorkoutDungeonIds(entry, statToDungeon) {
+  const dungeonCounts = {};
+  (entry.exercises || []).forEach((loggedExercise) => {
+    const exercise = EXERCISES.find(item => item.id === loggedExercise.id);
+    if (exercise) dungeonCounts[exercise.dungeonId] = (dungeonCounts[exercise.dungeonId] || 0) + 1;
+  });
+  const exerciseDungeons = Object.keys(dungeonCounts);
+  if (exerciseDungeons.length > 0) return { dungeonCounts, dungeonIds: exerciseDungeons };
+
+  const primaryStat = Object.entries(entry.statXPEarned || {})
+    .sort((a, b) => b[1] - a[1])[0];
+  const dungeonId = primaryStat ? statToDungeon[primaryStat[0]] : null;
+  return { dungeonCounts: dungeonId ? { [dungeonId]: 1 } : {}, dungeonIds: dungeonId ? [dungeonId] : [] };
+}
+
+function getCalendarDayNumber(date) {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
+}
 
 /**
  * Look up the dungeon the player trained on the **same weekday one week ago**
@@ -88,7 +123,7 @@ const IDEAL_NEXT = {
  *
  * @param {Array}  workoutHistory - Array of workout history entries
  * @param {Object} stats          - Current player stats { STR, VIT, AGI, END, INT, PER }
- * @returns {{ dungeon, reason, daysSinceLastWorked, scores, alternatives }}
+ * @returns {{ dungeon, reason, daysSinceLastWorked, lastWorkoutDaysAgo, scores, alternatives }}
  */
 export function getWorkoutSuggestion(workoutHistory = [], stats = {}) {
   // Arcane Grove (warmup/stretching) is not a standalone workout suggestion
@@ -114,35 +149,33 @@ export function getWorkoutSuggestion(workoutHistory = [], stats = {}) {
   // Analyse history — track last-worked day and count per dungeon
   const dungeonLastWorked = {};
   const dungeonWorkoutCount = {};
+  let lastWorkoutDayNumber = null;
+  let lastWorkoutDungeonId = null;
+  let lastWorkoutDaysAgo = null;
 
   workoutHistory.forEach(entry => {
-    const stats_earned = entry.statXPEarned || {};
-    const primaryStat = Object.entries(stats_earned).sort((a, b) => b[1] - a[1])[0];
-    if (!primaryStat) return;
+    const entryDate = getWorkoutLocalDate(entry);
+    if (!entryDate) return;
+    const daysDiff = Math.max(0, getCalendarDayNumber(today) - getCalendarDayNumber(entryDate));
+    const { dungeonCounts, dungeonIds } = getWorkoutDungeonIds(entry, statToDungeon);
 
-    const dungeonId = statToDungeon[primaryStat[0]];
-    if (!dungeonId) return;
-
-    const entryDate = new Date(entry.date);
-    entryDate.setHours(0, 0, 0, 0);
-    const daysDiff = Math.floor((today - entryDate) / (1000 * 60 * 60 * 24));
-
-    if (dungeonLastWorked[dungeonId] === undefined || daysDiff < dungeonLastWorked[dungeonId]) {
-      dungeonLastWorked[dungeonId] = daysDiff;
+    if (lastWorkoutDayNumber === null || getCalendarDayNumber(entryDate) > lastWorkoutDayNumber) {
+      lastWorkoutDayNumber = getCalendarDayNumber(entryDate);
+      lastWorkoutDaysAgo = daysDiff;
+      lastWorkoutDungeonId = Object.entries(dungeonCounts)
+        .sort((a, b) => b[1] - a[1])[0]?.[0] || null;
     }
-    dungeonWorkoutCount[dungeonId] = (dungeonWorkoutCount[dungeonId] || 0) + 1;
+
+    dungeonIds.forEach((dungeonId) => {
+      if (dungeonLastWorked[dungeonId] === undefined || daysDiff < dungeonLastWorked[dungeonId]) {
+        dungeonLastWorked[dungeonId] = daysDiff;
+      }
+      dungeonWorkoutCount[dungeonId] = (dungeonWorkoutCount[dungeonId] || 0) + 1;
+    });
   });
 
   // Determine the last split trained (for PPL rotation logic)
-  let lastSplit = null;
-  if (workoutHistory.length > 0) {
-    const lastEntry = workoutHistory[0];
-    const lastStat = Object.entries(lastEntry.statXPEarned || {}).sort((a, b) => b[1] - a[1])[0];
-    if (lastStat) {
-      const lastDungeonId = statToDungeon[lastStat[0]];
-      lastSplit = DUNGEON_SPLIT_MAP[lastDungeonId] || null;
-    }
-  }
+  const lastSplit = DUNGEON_SPLIT_MAP[lastWorkoutDungeonId] || null;
 
   // Score each candidate dungeon
   const scores = {};
@@ -227,6 +260,7 @@ export function getWorkoutSuggestion(workoutHistory = [], stats = {}) {
     dungeon: best.dungeon,
     reason: reasons[best.dungeon.id] || 'This dungeon fits your PPL training schedule.',
     daysSinceLastWorked: daysSince ?? null,
+    lastWorkoutDaysAgo,
     isFirstTime: false,
     scores,
     alternatives: sortedDungeons.slice(1, 3).map(s => ({

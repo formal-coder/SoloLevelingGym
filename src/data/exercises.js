@@ -331,18 +331,6 @@ export const EXERCISES = [
     muscle: 'Front Delts',
   },
   {
-    id: 'plank_legs',
-    name: 'Plank',
-    dungeonId: 'legs',
-    stat: 'END',
-    baseXP: 15,
-    defaultSets: 3,
-    defaultReps: 35,
-    repRange: '30–40 sec',
-    icon: 'human',
-    muscle: 'Core',
-  },
-  {
     id: 'treadmill_legs',
     name: 'Incline Treadmill Walk',
     dungeonId: 'legs',

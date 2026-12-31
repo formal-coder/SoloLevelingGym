@@ -10,7 +10,7 @@
     "development": false,
     "local": false
   },
-  "targetVersions": ["1.5.0"],
+  "targetVersions": ["1.5.1"],
   "message": "Fixed cross-platform layout bug",
   "enableSigning": false,
   "rollback": false

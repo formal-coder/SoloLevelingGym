@@ -1,31 +1,35 @@
-import React, { createContext, useContext, useReducer, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { createContext, useContext, useReducer, useEffect, useCallback, useMemo, useState, useRef } from 'react';
+import { AppState } from 'react-native';
+import { LightSensor } from 'expo-sensors';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import * as DocumentPicker from 'expo-document-picker';
 import { storage } from './storage';
-import {
-  migrateDatabase,
-  migrateAllFromMMKV,
-  loadAllRecordsFromDB,
-  savePlayerProfile,
-  saveActiveWorkout,
-  replaceDailyQuests,
-  updateDailyQuestsCompletion,
-  insertWorkoutSession,
-  upsertWeightEntry,
-  upsertMeasurementEntry,
-  clearAllRecords,
-  importAllRecords,
-} from '../db';
 import { processXPGain, getRankForLevel, getStatLevel } from '../utils/leveling';
 import { generateDailyQuests, shouldResetQuests, getTodayString } from '../utils/quests';
 import { matchedMilestone } from '../components/StreakMilestoneOverlay';
 import SoundManager from '../utils/SoundManager';
 import { showNavigationAlert } from '../utils/navigationAlerts';
+import {
+  migrateDatabase,
+  migrateHistoryFromMMKV,
+  getWorkoutHistory,
+  getWorkoutHistoryCount,
+  insertWorkoutHistoryEntry,
+  getWeightHistory,
+  upsertWeightHistoryEntry,
+  getMeasurementHistory,
+  upsertMeasurementHistoryEntry,
+} from '../db';
 
 const STORAGE_KEY = '@solo_leveling_gym';
 const BACKUP_KEY  = '@solo_leveling_gym_backup';
 const CURRENT_SCHEMA_VERSION = 5;
+const HISTORY_PAGE_SIZE = 50;
+
+// 0–400 lux reference scale: 20% (80 lux) -> dark, 75% (300 lux) -> light
+const LUX_DARK_THRESHOLD = 80;
+const LUX_LIGHT_THRESHOLD = 300;
+const LUX_DEBOUNCE_MS = 1000;
 
 /**
  * Migrate persisted state from older schema versions to current.
@@ -78,9 +82,12 @@ export function migrateState(raw) {
     version = 4;
   }
 
-  // v4 → v5: MMKV stores configuration only (settings, gymLocation, schemaVersion).
-  // All player, quest, workout, weight, and measurement records live in op-sqlite.
+  // v4 → v5: add themeMode ('dark' | 'light') to settings.
   if (version < 5) {
+    state.settings = {
+      ...state.settings,
+      themeMode: state.settings.themeMode ?? 'dark',
+    };
     state.schemaVersion = 5;
     version = 5;
   }
@@ -122,8 +129,9 @@ const initialState = {
   // { latitude, longitude, radius } or null when unset
   gymLocation: null,
 
-  // History
+  // History (stored in op-sqlite)
   workoutHistory: [],
+  totalWorkoutHistoryCount: 0,
   weightHistory: [],    // [{ date: 'YYYY-MM-DD', weight: number, unit: 'kg' }]
   measurementsHistory: [], // [{ date: 'YYYY-MM-DD', bicep?: number, chest?: number, belly?: number, unit: 'cm' }]
 
@@ -145,6 +153,7 @@ const initialState = {
     notificationsEnabled: true,
     geofenceEnabled: true,
     shapeMode: 'rounded',
+    themeMode: 'dark',
   },
 
   // Schema version
@@ -164,6 +173,7 @@ const ActionTypes = {
   START_WORKOUT: 'START_WORKOUT',
   ADD_EXERCISE_TO_WORKOUT: 'ADD_EXERCISE_TO_WORKOUT',
   REMOVE_EXERCISE_FROM_WORKOUT: 'REMOVE_EXERCISE_FROM_WORKOUT',
+  MOVE_EXERCISE_IN_WORKOUT: 'MOVE_EXERCISE_IN_WORKOUT',
   COMPLETE_EXERCISE_SET: 'COMPLETE_EXERCISE_SET',
   SET_EXERCISE_WEIGHT: 'SET_EXERCISE_WEIGHT',
   SET_EXERCISE_CARDIO_PARAMS: 'SET_EXERCISE_CARDIO_PARAMS',
@@ -176,12 +186,57 @@ const ActionTypes = {
   REMOVE_XP_TOAST: 'REMOVE_XP_TOAST',
   LOG_WEIGHT: 'LOG_WEIGHT',
   LOG_MEASUREMENT: 'LOG_MEASUREMENT',
-  RESET_ALL: 'RESET_ALL',
   SET_SETTING: 'SET_SETTING',
   SET_GYM_LOCATION: 'SET_GYM_LOCATION',
+  SET_HISTORY: 'SET_HISTORY',
+  APPEND_WORKOUT_HISTORY: 'APPEND_WORKOUT_HISTORY',
 };
 
 export { initialState, ActionTypes };
+
+export function buildWorkoutHistoryEntry(workout, weightUnit = 'kg') {
+  const now = Date.now();
+  let effectiveEndTime = now;
+
+  // If workout has been running > 3 hours, cap the recorded duration
+  const THREE_HOURS = 3 * 60 * 60 * 1000;
+  if (now - workout.startTime > THREE_HOURS) {
+    const isFlexOnly = workout.exercises.every(
+      e => e.dungeonId === 'warmup_stretching'
+    );
+    const maxDuration = isFlexOnly
+      ? 10 * 60 * 1000       // 10 minutes for flex
+      : 2 * 60 * 60 * 1000;  // 2 hours for everything else
+    effectiveEndTime = workout.startTime + maxDuration;
+  }
+
+  const today = getTodayString();
+  return {
+    id: `workout_${now}`,
+    date: today,
+    startTime: workout.startTime,
+    endTime: effectiveEndTime,
+    duration: effectiveEndTime - workout.startTime,
+    exercises: workout.exercises.map(e => {
+      const cardio = (workout.exerciseCardioParams || {})[e.id];
+      return {
+        id: e.id,
+        name: e.name,
+        completedSets: (workout.completedSets[e.id] || []).filter(Boolean).length,
+        totalSets: e.sets,
+        weight: (workout.exerciseWeights || {})[e.id] ?? null,
+        weightUnit,
+        // Treadmill / cardio params — present only when the exercise
+        // uses them, so weight exercises stay clean in history.
+        speed:   cardio?.speed   ?? null,
+        incline: cardio?.incline ?? null,
+        cardio: !!e.cardio,
+      };
+    }),
+    xpEarned: workout.xpEarned,
+    statXPEarned: workout.statXPEarned,
+  };
+}
 
 export function playerReducer(state, action) {
   switch (action.type) {
@@ -326,6 +381,19 @@ export function playerReducer(state, action) {
       };
     }
 
+    case ActionTypes.MOVE_EXERCISE_IN_WORKOUT: {
+      const workout = state.activeWorkout;
+      if (!workout) return state;
+      const { exerciseId, direction } = action.payload;
+      const fromIndex = workout.exercises.findIndex(e => e.id === exerciseId);
+      const toIndex = fromIndex + direction;
+      if (fromIndex < 0 || toIndex < 0 || toIndex >= workout.exercises.length) return state;
+      const exercises = [...workout.exercises];
+      const [exercise] = exercises.splice(fromIndex, 1);
+      exercises.splice(toIndex, 0, exercise);
+      return { ...state, activeWorkout: { ...workout, exercises } };
+    }
+
     case ActionTypes.COMPLETE_EXERCISE_SET: {
       const { exerciseId, setIndex, xp, stat } = action.payload;
       const workout = state.activeWorkout;
@@ -355,53 +423,16 @@ export function playerReducer(state, action) {
       const workout = state.activeWorkout;
       if (!workout) return state;
 
-      const now = Date.now();
-      let effectiveEndTime = now;
-
-      // If workout has been running > 3 hours, cap the recorded duration
-      const THREE_HOURS = 3 * 60 * 60 * 1000;
-      if (now - workout.startTime > THREE_HOURS) {
-        const isFlexOnly = workout.exercises.every(
-          e => e.dungeonId === 'warmup_stretching'
-        );
-        const maxDuration = isFlexOnly
-          ? 10 * 60 * 1000       // 10 minutes for flex
-          : 2 * 60 * 60 * 1000;  // 2 hours for everything else
-        effectiveEndTime = workout.startTime + maxDuration;
-      }
-
-      const today = getTodayString();
+      const historyEntry = action.payload?.historyEntry || buildWorkoutHistoryEntry(
+        workout,
+        state.settings.weightUnit || 'kg',
+      );
+      const today = historyEntry.date || getTodayString();
       const isConsecutive = state.lastWorkoutDate &&
         isConsecutiveDay(state.lastWorkoutDate, today);
 
       const newStreak = isConsecutive ? state.currentStreak + 1 :
         (state.lastWorkoutDate === today ? state.currentStreak : 1);
-
-      const historyEntry = {
-        id: `workout_${Date.now()}`,
-        date: today,
-        startTime: workout.startTime,
-        endTime: effectiveEndTime,
-        duration: effectiveEndTime - workout.startTime,
-        exercises: workout.exercises.map(e => {
-          const cardio = (workout.exerciseCardioParams || {})[e.id];
-          return {
-            id: e.id,
-            name: e.name,
-            completedSets: (workout.completedSets[e.id] || []).filter(Boolean).length,
-            totalSets: e.sets,
-            weight: (workout.exerciseWeights || {})[e.id] ?? null,
-            weightUnit: state.settings.weightUnit || 'kg',
-            // Treadmill / cardio params — present only when the exercise
-            // uses them, so weight exercises stay clean in history.
-            speed:   cardio?.speed   ?? null,
-            incline: cardio?.incline ?? null,
-            cardio: !!e.cardio,
-          };
-        }),
-        xpEarned: workout.xpEarned,
-        statXPEarned: workout.statXPEarned,
-      };
 
       return {
         ...state,
@@ -411,6 +442,7 @@ export function playerReducer(state, action) {
         bestStreak: Math.max(state.bestStreak, newStreak),
         lastWorkoutDate: today,
         workoutHistory: [historyEntry, ...state.workoutHistory],
+        totalWorkoutHistoryCount: (state.totalWorkoutHistoryCount || 0) + 1,
         // ── Reward overlays ─────────────────────────────────────────────
         // Surface the just-finished workout so App.js can show a
         // "Dungeon Cleared" celebration. Computed here (not in the thunk)
@@ -500,9 +532,6 @@ export function playerReducer(state, action) {
       return { ...state, measurementsHistory: newHistory };
     }
 
-    case ActionTypes.RESET_ALL:
-      return { ...initialState, isLoaded: true };
-
     case ActionTypes.SET_SETTING: {
       const { key, value } = action.payload;
       return {
@@ -516,6 +545,30 @@ export function playerReducer(state, action) {
 
     case ActionTypes.SET_GYM_LOCATION:
       return { ...state, gymLocation: action.payload };
+
+    case ActionTypes.SET_HISTORY:
+      return {
+        ...state,
+        workoutHistory: action.payload.workoutHistory ?? state.workoutHistory,
+        totalWorkoutHistoryCount:
+          action.payload.totalWorkoutHistoryCount ?? state.totalWorkoutHistoryCount,
+        weightHistory: action.payload.weightHistory ?? state.weightHistory,
+        measurementsHistory:
+          action.payload.measurementsHistory ?? state.measurementsHistory,
+      };
+
+    case ActionTypes.APPEND_WORKOUT_HISTORY: {
+      const existingIds = new Set(state.workoutHistory.map(item => item.id));
+      const newEntries = (action.payload.entries || []).filter(
+        item => !existingIds.has(item.id)
+      );
+      return {
+        ...state,
+        workoutHistory: [...state.workoutHistory, ...newEntries],
+        totalWorkoutHistoryCount:
+          action.payload.totalCount ?? state.totalWorkoutHistoryCount,
+      };
+    }
 
     default:
       return state;
@@ -531,123 +584,20 @@ function isConsecutiveDay(dateStr1, dateStr2) {
 
 export function PlayerProvider({ children }) {
   const [state, dispatch] = useReducer(playerReducer, initialState);
-  const prevStateRef = useRef(null);
-  const skipNextSyncRef = useRef(false);
+  const [isHistoryReady, setIsHistoryReady] = useState(false);
 
-  // Load saved config from MMKV and records from op-sqlite
+  // Load saved state
   useEffect(() => {
     loadState();
   }, []);
 
-  // Sync changes: MMKV for configuration only; op-sqlite for all records
+  // Save state on changes (wait until SQLite migration/load finishes so
+  // prepareSavePayload() doesn't strip legacy history from MMKV first)
   useEffect(() => {
-    if (!state.isLoaded) return;
-
-    if (skipNextSyncRef.current) {
-      skipNextSyncRef.current = false;
-      prevStateRef.current = state;
-      return;
+    if (state.isLoaded && isHistoryReady) {
+      saveState(state);
     }
-
-    const prev = prevStateRef.current;
-    if (!prev) {
-      prevStateRef.current = state;
-      return;
-    }
-
-    if (
-      state.settings !== prev.settings ||
-      state.gymLocation !== prev.gymLocation ||
-      state.schemaVersion !== prev.schemaVersion
-    ) {
-      saveConfig(state);
-    }
-
-    if (state.activeWorkout !== prev.activeWorkout) {
-      saveActiveWorkout(state.activeWorkout).catch((e) =>
-        console.error('Failed to save active workout:', e)
-      );
-    }
-
-    if (
-      state.workoutHistory !== prev.workoutHistory &&
-      state.workoutHistory.length > prev.workoutHistory.length
-    ) {
-      insertWorkoutSession(state.workoutHistory[0]).catch((e) =>
-        console.error('Failed to insert workout session:', e)
-      );
-    }
-
-    if (state.weightHistory !== prev.weightHistory) {
-      const prevMap = new Map(prev.weightHistory.map((e) => [e.date, e]));
-      for (const entry of state.weightHistory) {
-        const old = prevMap.get(entry.date);
-        if (!old || old.weight !== entry.weight || old.unit !== entry.unit) {
-          upsertWeightEntry(entry).catch((e) =>
-            console.error('Failed to upsert weight entry:', e)
-          );
-        }
-      }
-    }
-
-    if (state.measurementsHistory !== prev.measurementsHistory) {
-      const prevMap = new Map(prev.measurementsHistory.map((e) => [e.date, e]));
-      for (const entry of state.measurementsHistory) {
-        const old = prevMap.get(entry.date);
-        if (
-          !old ||
-          old.bicep !== entry.bicep ||
-          old.chest !== entry.chest ||
-          old.belly !== entry.belly ||
-          old.unit !== entry.unit
-        ) {
-          upsertMeasurementEntry(entry).catch((e) =>
-            console.error('Failed to upsert measurement entry:', e)
-          );
-        }
-      }
-    }
-
-    if (state.dailyQuests !== prev.dailyQuests) {
-      if (state.lastQuestDate !== prev.lastQuestDate) {
-        replaceDailyQuests(state.dailyQuests).catch((e) =>
-          console.error('Failed to replace daily quests:', e)
-        );
-      } else {
-        updateDailyQuestsCompletion(state.dailyQuests).catch((e) =>
-          console.error('Failed to update daily quests:', e)
-        );
-      }
-    }
-
-    if (
-      state.playerName !== prev.playerName ||
-      state.level !== prev.level ||
-      state.xp !== prev.xp ||
-      state.rank !== prev.rank ||
-      state.stats !== prev.stats ||
-      state.totalWorkouts !== prev.totalWorkouts ||
-      state.currentStreak !== prev.currentStreak ||
-      state.bestStreak !== prev.bestStreak ||
-      state.lastWorkoutDate !== prev.lastWorkoutDate ||
-      state.lastQuestDate !== prev.lastQuestDate
-    ) {
-      savePlayerProfile({
-        playerName: state.playerName,
-        level: state.level,
-        xp: state.xp,
-        rank: state.rank,
-        stats: state.stats,
-        totalWorkouts: state.totalWorkouts,
-        currentStreak: state.currentStreak,
-        bestStreak: state.bestStreak,
-        lastWorkoutDate: state.lastWorkoutDate,
-        lastQuestDate: state.lastQuestDate,
-      }).catch((e) => console.error('Failed to save player profile:', e));
-    }
-
-    prevStateRef.current = state;
-  }, [state]);
+  }, [state, isHistoryReady]);
 
   // Check for daily quest reset
   useEffect(() => {
@@ -667,69 +617,87 @@ export function PlayerProvider({ children }) {
     }
   }, [state.showLevelUp]);
 
-  const readConfigFromMMKV = () => {
+  const loadSQLiteHistory = useCallback(async () => {
+    try {
+      await migrateDatabase();
+      await migrateHistoryFromMMKV();
+      const [workoutHistory, totalWorkoutHistoryCount, weightHistory, measurementsHistory] =
+        await Promise.all([
+          getWorkoutHistory({ limit: HISTORY_PAGE_SIZE, offset: 0 }),
+          getWorkoutHistoryCount(),
+          getWeightHistory(),
+          getMeasurementHistory(),
+        ]);
+      dispatch({
+        type: ActionTypes.SET_HISTORY,
+        payload: {
+          workoutHistory,
+          totalWorkoutHistoryCount,
+          weightHistory,
+          measurementsHistory,
+        },
+      });
+      setIsHistoryReady(true);
+    } catch (e) {
+      console.error('Failed to load SQLite history:', e);
+    }
+  }, []);
+
+  const loadState = () => {
+    const applyParsed = (parsed) => {
+      const migrated = migrateState(parsed);
+      dispatch({ type: ActionTypes.LOAD_STATE, payload: migrated });
+      if (migrated.settings?.bgmEnabled === false) SoundManager.pauseBGM();
+    };
     try {
       const saved = storage.getString(STORAGE_KEY);
       if (saved) {
-        return migrateState(JSON.parse(saved));
+        applyParsed(JSON.parse(saved));
+      } else {
+        dispatch({ type: ActionTypes.LOAD_STATE, payload: {} });
       }
     } catch (e) {
-      console.warn('Primary config corrupted, trying backup...', e);
+      // Primary corrupted — try backup
+      console.warn('Primary state corrupted, trying backup...', e);
       try {
         const backup = storage.getString(BACKUP_KEY);
         if (backup) {
-          const migrated = migrateState(JSON.parse(backup));
-          storage.set(STORAGE_KEY, backup);
-          return migrated;
+          applyParsed(JSON.parse(backup));
+          storage.set(STORAGE_KEY, backup); // restore primary
+          loadSQLiteHistory();
+          return;
         }
       } catch (backupErr) {
-        console.error('Backup config also corrupted:', backupErr);
+        console.error('Backup also corrupted:', backupErr);
       }
-    }
-    return null;
-  };
-
-  const loadState = async () => {
-    try {
-      await migrateDatabase();
-      await migrateAllFromMMKV();
-      const configState = readConfigFromMMKV();
-      const dbRecords = await loadAllRecordsFromDB();
-
-      const merged = {
-        ...(configState ? prepareConfigPayload(configState) : {}),
-        ...(dbRecords.profile || {}),
-        activeWorkout: dbRecords.activeWorkout,
-        dailyQuests: dbRecords.dailyQuests,
-        workoutHistory: dbRecords.workoutHistory,
-        weightHistory: dbRecords.weightHistory,
-        measurementsHistory: dbRecords.measurementsHistory,
-      };
-
-      skipNextSyncRef.current = true;
-      dispatch({ type: ActionTypes.LOAD_STATE, payload: merged });
-      if (merged.settings?.bgmEnabled === false) SoundManager.pauseBGM();
-    } catch (e) {
-      console.error('Failed to load state:', e);
-      skipNextSyncRef.current = true;
       dispatch({ type: ActionTypes.LOAD_STATE, payload: {} });
     }
+    loadSQLiteHistory();
   };
 
-  /** Strips all domain records — MMKV stores configuration only. */
-  const prepareConfigPayload = (currentState) => ({
-    settings: currentState.settings || initialState.settings,
-    gymLocation: currentState.gymLocation ?? null,
-    schemaVersion: currentState.schemaVersion || CURRENT_SCHEMA_VERSION,
-  });
+  /** Strips transient UI fields and SQLite-backed history arrays before persisting to MMKV. */
+  const prepareSavePayload = (currentState) => {
+    const toSave = { ...currentState };
+    delete toSave.isLoaded;
+    delete toSave.showLevelUp;
+    delete toSave.levelUpData;
+    delete toSave.xpToasts;
+    delete toSave.workoutCompletionData;
+    delete toSave.streakMilestoneData;
+    delete toSave.workoutHistory;
+    delete toSave.totalWorkoutHistoryCount;
+    delete toSave.weightHistory;
+    delete toSave.measurementsHistory;
+    return toSave;
+  };
 
-  const saveConfig = (currentState) => {
+  const saveState = (currentState) => {
     try {
-      const json = JSON.stringify(prepareConfigPayload(currentState));
+      const json = JSON.stringify(prepareSavePayload(currentState));
       storage.set(STORAGE_KEY, json);
-      storage.set(BACKUP_KEY, json);
+      storage.set(BACKUP_KEY,  json);
     } catch (e) {
-      console.error('Failed to save config:', e);
+      console.error('Failed to save state:', e);
     }
   };
 
@@ -810,6 +778,13 @@ export function PlayerProvider({ children }) {
     dispatch({ type: ActionTypes.REMOVE_EXERCISE_FROM_WORKOUT, payload: exerciseId });
   }, []);
 
+  const moveExerciseInWorkout = useCallback((exerciseId, direction) => {
+    dispatch({
+      type: ActionTypes.MOVE_EXERCISE_IN_WORKOUT,
+      payload: { exerciseId, direction },
+    });
+  }, []);
+
   const completeExerciseSet = useCallback((exerciseId, setIndex, xp, stat) => {
     SoundManager.playTap();
     dispatch({
@@ -845,9 +820,19 @@ export function PlayerProvider({ children }) {
       });
       // Apply total XP
       gainXP(state.activeWorkout.xpEarned);
+
+      const historyEntry = buildWorkoutHistoryEntry(
+        state.activeWorkout,
+        state.settings?.weightUnit || 'kg',
+      );
+      insertWorkoutHistoryEntry(historyEntry).catch((e) => {
+        console.error('Failed to save workout session to SQLite:', e);
+      });
+      dispatch({ type: ActionTypes.FINISH_WORKOUT, payload: { historyEntry } });
+      return;
     }
     dispatch({ type: ActionTypes.FINISH_WORKOUT });
-  }, [state.activeWorkout, gainXP, gainStatXP]);
+  }, [state.activeWorkout, state.settings?.weightUnit, gainXP, gainStatXP]);
 
   const cancelWorkout = useCallback(() => {
     SoundManager.playTap();
@@ -875,6 +860,9 @@ export function PlayerProvider({ children }) {
   const logWeight = useCallback((weight, unit = 'kg', date) => {
     const today = date || getTodayString();
     SoundManager.playLevelUp();
+    upsertWeightHistoryEntry({ weight, unit, date: today }).catch((e) => {
+      console.error('Failed to save weight entry to SQLite:', e);
+    });
     dispatch({
       type: ActionTypes.LOG_WEIGHT,
       payload: { weight, unit, date: today }
@@ -884,6 +872,9 @@ export function PlayerProvider({ children }) {
   const logMeasurement = useCallback((measurements, unit = 'cm', date) => {
     const today = date || getTodayString();
     SoundManager.playTap();
+    upsertMeasurementHistoryEntry({ ...measurements, unit, date: today }).catch((e) => {
+      console.error('Failed to save measurement entry to SQLite:', e);
+    });
     dispatch({
       type: ActionTypes.LOG_MEASUREMENT,
       payload: { ...measurements, unit, date: today },
@@ -911,28 +902,39 @@ export function PlayerProvider({ children }) {
     dispatch({ type: ActionTypes.SET_GYM_LOCATION, payload: location });
   }, []);
 
-  const resetAll = useCallback(async () => {
+  const loadingMoreHistoryRef = useRef(false);
+  const loadMoreWorkoutHistory = useCallback(async () => {
+    if (loadingMoreHistoryRef.current) return;
+    if (state.workoutHistory.length >= (state.totalWorkoutHistoryCount || 0)) return;
+    loadingMoreHistoryRef.current = true;
     try {
-      storage.remove(STORAGE_KEY);
-      storage.remove(BACKUP_KEY);
-      await clearAllRecords();
-      skipNextSyncRef.current = true;
-      dispatch({ type: ActionTypes.RESET_ALL });
+      const [entries, totalCount] = await Promise.all([
+        getWorkoutHistory({ limit: HISTORY_PAGE_SIZE, offset: state.workoutHistory.length }),
+        getWorkoutHistoryCount(),
+      ]);
+      dispatch({
+        type: ActionTypes.APPEND_WORKOUT_HISTORY,
+        payload: { entries, totalCount },
+      });
     } catch (e) {
-      console.error('Failed to reset:', e);
+      console.error('Failed to load more workout history:', e);
+    } finally {
+      loadingMoreHistoryRef.current = false;
     }
-  }, []);
+  }, [state.workoutHistory.length, state.totalWorkoutHistoryCount]);
 
   const exportData = useCallback(async () => {
     try {
-      const payload = { ...state };
-      delete payload.isLoaded;
-      delete payload.showLevelUp;
-      delete payload.levelUpData;
-      delete payload.xpToasts;
-      delete payload.workoutCompletionData;
-      delete payload.streakMilestoneData;
+      const payload = prepareSavePayload(state);
       delete payload.activeWorkout; // don't export in-progress workout
+      const [workoutHistory, weightHistory, measurementsHistory] = await Promise.all([
+        getWorkoutHistory({ limit: 100000, offset: 0 }),
+        getWeightHistory({ limit: 100000, offset: 0 }),
+        getMeasurementHistory({ limit: 100000, offset: 0 }),
+      ]);
+      payload.workoutHistory = workoutHistory;
+      payload.weightHistory = weightHistory;
+      payload.measurementsHistory = measurementsHistory;
       const json    = JSON.stringify(payload, null, 2);
       const fileUri = FileSystem.documentDirectory + 'solo-leveling-backup.json';
       await FileSystem.writeAsStringAsync(fileUri, json);
@@ -943,60 +945,123 @@ export function PlayerProvider({ children }) {
     }
   }, [state]);
 
-  const importData = useCallback(async () => {
-    try {
-      const result = await DocumentPicker.getDocumentAsync({ type: 'application/json', copyToCacheDirectory: true });
-      if (result.canceled) return;
-      const json   = await FileSystem.readAsStringAsync(result.assets[0].uri);
-      const parsed = JSON.parse(json);
-      if (!parsed.playerName || typeof parsed.level !== 'number') {
-        showNavigationAlert('Invalid File', 'This file is not a valid Solo Leveling Gym backup.');
-        return;
-      }
-      showNavigationAlert(
-        'Restore Data?',
-        `This will replace ALL current data with the backup from "${parsed.playerName}" (Level ${parsed.level}). This cannot be undone.`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Restore',
-            style: 'destructive',
-            onPress: async () => {
-              const migrated = migrateState(parsed);
-              saveConfig(migrated);
-              await importAllRecords({
-                profile: {
-                  playerName: migrated.playerName || 'Hunter',
-                  level: migrated.level ?? 1,
-                  xp: migrated.xp ?? 0,
-                  rank: migrated.rank || 'E',
-                  stats: migrated.stats || { ...DEFAULT_STATS },
-                  totalWorkouts: migrated.totalWorkouts ?? 0,
-                  currentStreak: migrated.currentStreak ?? 0,
-                  bestStreak: migrated.bestStreak ?? 0,
-                  lastWorkoutDate: migrated.lastWorkoutDate ?? null,
-                  lastQuestDate: migrated.lastQuestDate ?? null,
-                },
-                dailyQuests: migrated.dailyQuests || [],
-                workoutHistory: migrated.workoutHistory || [],
-                weightHistory: migrated.weightHistory || [],
-                measurementsHistory: migrated.measurementsHistory || [],
-              });
-              skipNextSyncRef.current = true;
-              dispatch({ type: ActionTypes.LOAD_STATE, payload: migrated });
-              showNavigationAlert('Restored', 'Your hunter data has been restored successfully.');
-            },
-          },
-        ]
-      );
-    } catch (e) {
-      console.error('Import failed:', e);
-      showNavigationAlert('Import Failed', 'Could not read the backup file. Make sure it is a valid JSON file.');
+  const themeMode = state.settings?.themeMode ?? 'dark';
+  const [autoTheme, setAutoTheme] = useState('dark');
+  const autoThemeRef = useRef('dark');
+  const prevThemeModeRef = useRef(themeMode);
+  const pendingTimerRef = useRef(null);
+  const pendingTargetRef = useRef(null);
+
+  useEffect(() => {
+    autoThemeRef.current = autoTheme;
+  }, [autoTheme]);
+
+  // Keep the latest explicit theme when switching into auto mode so the app
+  // stays on it until the opposite threshold is hit.
+  useEffect(() => {
+    if (themeMode === 'auto' && prevThemeModeRef.current !== 'auto') {
+      const seed = prevThemeModeRef.current === 'light' ? 'light' : 'dark';
+      autoThemeRef.current = seed;
+      setAutoTheme(seed);
+    }
+    prevThemeModeRef.current = themeMode;
+  }, [themeMode]);
+
+  const clearPendingThemeSwitch = useCallback(() => {
+    if (pendingTimerRef.current) {
+      clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+      pendingTargetRef.current = null;
     }
   }, []);
 
+  // Ambient light sensor listener when themeMode === 'auto'
+  useEffect(() => {
+    if (themeMode !== 'auto') {
+      clearPendingThemeSwitch();
+      return;
+    }
+
+    let subscription = null;
+    let isMounted = true;
+
+    const startListening = async () => {
+      try {
+        if (!LightSensor?.isAvailableAsync) return;
+        const available = await LightSensor.isAvailableAsync();
+        if (!available || !isMounted) return;
+
+        LightSensor.setUpdateInterval(500);
+        subscription = LightSensor.addListener(({ illuminance }) => {
+          if (typeof illuminance !== 'number' || !Number.isFinite(illuminance)) return;
+          const current = autoThemeRef.current;
+          let target = null;
+          if (current !== 'light' && illuminance >= LUX_LIGHT_THRESHOLD) {
+            target = 'light';
+          } else if (current === 'light' && illuminance <= LUX_DARK_THRESHOLD) {
+            target = 'dark';
+          }
+
+          if (!target) {
+            // Inside hysteresis band — stay on the current theme and cancel any pending switch
+            clearPendingThemeSwitch();
+            return;
+          }
+
+          if (pendingTargetRef.current === target) return;
+          clearPendingThemeSwitch();
+          pendingTargetRef.current = target;
+          pendingTimerRef.current = setTimeout(() => {
+            pendingTimerRef.current = null;
+            pendingTargetRef.current = null;
+            if (isMounted) {
+              autoThemeRef.current = target;
+              setAutoTheme(target);
+            }
+          }, LUX_DEBOUNCE_MS);
+        });
+      } catch {
+        // Native sensor unavailable — keep current theme
+      }
+    };
+
+    const stopListening = () => {
+      clearPendingThemeSwitch();
+      if (subscription) {
+        subscription.remove();
+        subscription = null;
+      }
+    };
+
+    if (AppState.currentState === 'active') {
+      startListening();
+    }
+
+    const appStateSub = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        startListening();
+      } else {
+        stopListening();
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      stopListening();
+      appStateSub.remove();
+    };
+  }, [themeMode, clearPendingThemeSwitch]);
+
+  const resolvedTheme = themeMode === 'auto' ? autoTheme : themeMode;
+
+  const hasMoreWorkoutHistory =
+    state.workoutHistory.length < (state.totalWorkoutHistoryCount || 0);
+
   const value = useMemo(() => ({
     ...state,
+    resolvedTheme,
+    hasMoreWorkoutHistory,
+    loadMoreWorkoutHistory,
     weightHistory: state.weightHistory || [],
     measurementsHistory: state.measurementsHistory || [],
     gainXP,
@@ -1005,6 +1070,7 @@ export function PlayerProvider({ children }) {
     startWorkout,
     addExerciseToWorkout,
     removeExerciseFromWorkout,
+    moveExerciseInWorkout,
     completeExerciseSet,
     setExerciseWeight,
     setExerciseCardioParams,
@@ -1018,14 +1084,12 @@ export function PlayerProvider({ children }) {
     logMeasurement,
     updateSetting,
     setGymLocation,
-    resetAll,
     exportData,
-    importData,
-  }), [state, gainXP, gainStatXP, completeQuest, startWorkout,
-    addExerciseToWorkout, removeExerciseFromWorkout, completeExerciseSet,
+  }), [state, hasMoreWorkoutHistory, loadMoreWorkoutHistory, gainXP, gainStatXP, completeQuest, startWorkout,
+    addExerciseToWorkout, removeExerciseFromWorkout, moveExerciseInWorkout, completeExerciseSet,
     setExerciseWeight, setExerciseCardioParams, finishWorkout, cancelWorkout,
     dismissLevelUp, dismissWorkoutComplete, dismissStreakMilestone, setPlayerName,
-    logWeight, logMeasurement, updateSetting, setGymLocation, resetAll, exportData, importData]);
+    logWeight, logMeasurement, updateSetting, setGymLocation, exportData, resolvedTheme]);
 
   return (
     <PlayerContext.Provider value={value}>

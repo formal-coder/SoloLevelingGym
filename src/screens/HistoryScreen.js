@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useMemo } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, StyleSheet } from 'react-native';
 
 // Third-party
 import Svg, {
@@ -15,6 +15,8 @@ import PropTypes from 'prop-types';
 import { COLORS, STAT_COLORS, FONTS, FONT_SIZES, SPACING, BORDER_RADIUS } from '../theme';
 import { usePlayer } from '../store/PlayerContext';
 import useShapeStyles from '../utils/useShapeStyles';
+import { toLocalDateString } from '../utils/quests';
+import { getWorkoutHistory } from '../db';
 
 // Components
 import SystemPanel from '../components/SystemPanel';
@@ -55,39 +57,69 @@ const CHART_DAYS = 14;
 const BAR_CHART_HEIGHT = 120;
 const BAR_RADIUS = 3;
 
+function getWorkoutLocalDate(workout) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(workout.date || '')) {
+    const [year, month, day] = workout.date.split('-').map(Number);
+    return new Date(year, month - 1, day);
+  }
+  const timestamp = Number(workout.startTime);
+  return Number.isFinite(timestamp) && timestamp > 0 ? new Date(timestamp) : null;
+}
+
+function getChartEndDate(workoutHistory) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const firstVisibleDay = new Date(today);
+  firstVisibleDay.setDate(firstVisibleDay.getDate() - CHART_DAYS + 1);
+  const hasRecentWorkouts = workoutHistory.some((workout) => {
+    const date = getWorkoutLocalDate(workout);
+    return date && date >= firstVisibleDay && date <= today;
+  });
+  if (hasRecentWorkouts) return today;
+
+  const latestWorkoutDate = workoutHistory.reduce((latest, workout) => {
+    const date = getWorkoutLocalDate(workout);
+    if (!date) return latest;
+    date.setHours(0, 0, 0, 0);
+    return !latest || date > latest ? date : latest;
+  }, null);
+  return latestWorkoutDate || today;
+}
+
 /**
  * SVG bar chart showing XP earned per day for the last 14 days.
  * Purple gradient bars match the Shadow Army theme; today is highlighted in gold.
  * @param { Array<{ date: string, xpEarned: number }> } workoutHistory - Workout entries with date and XP
  */
-function XPBarChart({ workoutHistory }) {
+const XPBarChart = React.memo(function XPBarChart({ workoutHistory }) {
   const chartStyles = useShapeStyles(makeChartStyles);
   // Build daily XP map for the last CHART_DAYS days
   const { dailyData, maxXP, totalXP } = useMemo(() => {
     const map = {};
     // Aggregate XP per date
     workoutHistory.forEach(w => {
-      map[w.date] = (map[w.date] || 0) + (w.xpEarned || 0);
+      const workoutDate = getWorkoutLocalDate(w);
+      if (!workoutDate) return;
+      const date = toLocalDateString(workoutDate);
+      map[date] = (map[date] || 0) + (w.xpEarned || 0);
     });
 
     // Build array for last N days (oldest → newest)
     const days = [];
-    const today = new Date();
+    const periodEnd = getChartEndDate(workoutHistory);
     for (let i = CHART_DAYS - 1; i >= 0; i--) {
-      const d = new Date(today);
+      const d = new Date(periodEnd);
       d.setDate(d.getDate() - i);
-      const dateStr = d.toISOString().split('T')[0];
+      const dateStr = toLocalDateString(d);
       const dayLabel = d.toLocaleDateString('en-US', { weekday: 'narrow' }); // M, T, W…
       const xp = map[dateStr] || 0;
-      days.push({ dateStr, dayLabel, xp, isToday: i === 0 });
+      days.push({ dateStr, dayLabel, xp, isToday: dateStr === toLocalDateString(new Date()) });
     }
 
     const max = Math.max(...days.map(d => d.xp), 1);
     const total = days.reduce((s, d) => s + d.xp, 0);
     return { dailyData: days, maxXP: max, totalXP: total };
   }, [workoutHistory]);
-
-  if (workoutHistory.length === 0) return null;
 
   // Average XP per active day (days with > 0 XP)
   const activeDays = dailyData.filter(d => d.xp > 0).length;
@@ -103,7 +135,7 @@ function XPBarChart({ workoutHistory }) {
       {/* Header */}
       <View style={chartStyles.headerRow}>
         <View style={chartStyles.headerLeft}>
-          <MaterialCommunityIcons name="chart-bar" size={14} color="#6b3fa0" />
+          <MaterialCommunityIcons name="chart-bar" size={14} color={COLORS.accent} />
           <Text style={chartStyles.title}>XP PER DAY</Text>
         </View>
         <View style={chartStyles.headerRight}>
@@ -122,8 +154,8 @@ function XPBarChart({ workoutHistory }) {
         >
           <Defs>
             <SvgGradient id="barGrad" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor="#9b6fd4" stopOpacity="1" />
-              <Stop offset="100%" stopColor="#6b3fa0" stopOpacity="0.7" />
+              <Stop offset="0%" stopColor={COLORS.accent} stopOpacity="1" />
+              <Stop offset="100%" stopColor={COLORS.accentDark} stopOpacity="0.7" />
             </SvgGradient>
             <SvgGradient id="barGradToday" x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0%" stopColor={COLORS.accent} stopOpacity="1" />
@@ -187,14 +219,14 @@ function XPBarChart({ workoutHistory }) {
 
       {/* Footer summary */}
       <View style={chartStyles.footerRow}>
-        <Text style={chartStyles.footerLabel}>Last {CHART_DAYS} days</Text>
+        <Text style={chartStyles.footerLabel}>14-day period ending {dailyData[dailyData.length - 1]?.dateStr}</Text>
         <Text style={chartStyles.footerValue}>
           {totalXP} <Text style={chartStyles.footerUnit}>XP total</Text>
         </Text>
       </View>
     </View>
   );
-}
+});
 
 const makeChartStyles = () => StyleSheet.create({
   container: {
@@ -236,7 +268,7 @@ const makeChartStyles = () => StyleSheet.create({
     fontFamily: FONTS.heading,
     fontSize: FONT_SIZES.sm,
     fontWeight: '700',
-    color: '#9b6fd4',
+    color: COLORS.accent,
   },
   svgWrap: {
     height: BAR_CHART_HEIGHT,
@@ -274,7 +306,7 @@ const makeChartStyles = () => StyleSheet.create({
     fontFamily: FONTS.heading,
     fontSize: FONT_SIZES.md,
     fontWeight: '700',
-    color: '#9b6fd4',
+    color: COLORS.accent,
   },
   footerUnit: {
     fontSize: FONT_SIZES.xs,
@@ -300,32 +332,33 @@ const TIME_CHART_HEIGHT = 120;
  * Green gradient bars; today is highlighted in gold.
  * @param { Array<{ date: string, duration: number }> } workoutHistory - Entries with date and duration (ms)
  */
-function WorkoutTimeChart({ workoutHistory }) {
+const WorkoutTimeChart = React.memo(function WorkoutTimeChart({ workoutHistory }) {
   const timeChartStyles = useShapeStyles(makeTimeChartStyles);
   const { dailyData, maxMinutes, totalMinutes } = useMemo(() => {
     const map = {};
     workoutHistory.forEach(w => {
       const mins = Math.round((w.duration || 0) / 60000);
-      map[w.date] = (map[w.date] || 0) + mins;
+      const workoutDate = getWorkoutLocalDate(w);
+      if (!workoutDate) return;
+      const date = toLocalDateString(workoutDate);
+      map[date] = (map[date] || 0) + mins;
     });
 
     const days = [];
-    const today = new Date();
+    const periodEnd = getChartEndDate(workoutHistory);
     for (let i = CHART_DAYS - 1; i >= 0; i--) {
-      const d = new Date(today);
+      const d = new Date(periodEnd);
       d.setDate(d.getDate() - i);
-      const dateStr = d.toISOString().split('T')[0];
+      const dateStr = toLocalDateString(d);
       const dayLabel = d.toLocaleDateString('en-US', { weekday: 'narrow' });
       const mins = map[dateStr] || 0;
-      days.push({ dateStr, dayLabel, mins, isToday: i === 0 });
+      days.push({ dateStr, dayLabel, mins, isToday: dateStr === toLocalDateString(new Date()) });
     }
 
     const max = Math.max(...days.map(d => d.mins), 1);
     const total = days.reduce((s, d) => s + d.mins, 0);
     return { dailyData: days, maxMinutes: max, totalMinutes: total };
   }, [workoutHistory]);
-
-  if (workoutHistory.length === 0) return null;
 
   const activeDays = dailyData.filter(d => d.mins > 0).length;
   const avgMinutes = activeDays > 0 ? Math.round(totalMinutes / activeDays) : 0;
@@ -428,14 +461,14 @@ function WorkoutTimeChart({ workoutHistory }) {
 
       {/* Footer summary */}
       <View style={timeChartStyles.footerRow}>
-        <Text style={timeChartStyles.footerLabel}>Last {CHART_DAYS} days</Text>
+        <Text style={timeChartStyles.footerLabel}>14-day period ending {dailyData[dailyData.length - 1]?.dateStr}</Text>
         <Text style={timeChartStyles.footerValue}>
           {formatDur(totalMinutes)} <Text style={timeChartStyles.footerUnit}>total</Text>
         </Text>
       </View>
     </View>
   );
-}
+});
 
 const makeTimeChartStyles = () => StyleSheet.create({
   container: {
@@ -540,10 +573,28 @@ WorkoutTimeChart.propTypes = {
  * and an XP-per-day bar chart for the last 14 days.
  */
 export default function HistoryScreen() {
-  const { workoutHistory, totalWorkouts, currentStreak, bestStreak, settings } = usePlayer();
+  const {
+    workoutHistory,
+    totalWorkouts,
+    totalWorkoutHistoryCount,
+    hasMoreWorkoutHistory,
+    loadMoreWorkoutHistory,
+    currentStreak,
+    bestStreak,
+    settings,
+  } = usePlayer();
   const animationsEnabled = settings?.animationsEnabled ?? true;
   const styles = useShapeStyles(makeStyles);
+  const [chartHistory, setChartHistory] = useState([]);
 
+  React.useEffect(() => {
+    let active = true;
+    getWorkoutHistory({ limit: 100000, offset: 0 })
+      .then((entries) => { if (active) setChartHistory(entries); })
+      .catch((error) => console.error('Failed to load workout chart history:', error));
+    return () => { active = false; };
+  }, [workoutHistory]);
+  const chartData = chartHistory.length > 0 ? chartHistory : workoutHistory;
   const [showAllHistory, setShowAllHistory] = useState(false);
   // Ids of battle cards currently expanded to show start/end times.
   const [expandedIds, setExpandedIds] = useState(() => new Set());
@@ -556,8 +607,15 @@ export default function HistoryScreen() {
     });
   }, []);
   const INITIAL_ITEMS = 10;
-  const visibleHistory = showAllHistory ? workoutHistory : workoutHistory.slice(0, INITIAL_ITEMS);
-  const hasMore = workoutHistory.length > INITIAL_ITEMS;
+  const visibleHistory = useMemo(
+    () => (showAllHistory ? workoutHistory : workoutHistory.slice(0, INITIAL_ITEMS)),
+    [showAllHistory, workoutHistory],
+  );
+  const totalCount = Math.max(workoutHistory.length, totalWorkoutHistoryCount || 0);
+  const remainingCount = showAllHistory
+    ? Math.max(0, totalCount - workoutHistory.length)
+    : Math.max(0, totalCount - INITIAL_ITEMS);
+  const hasMore = (!showAllHistory && totalCount > INITIAL_ITEMS) || hasMoreWorkoutHistory;
 
   const formatDuration = (ms) => {
     const mins = Math.floor(ms / 60000);
@@ -667,12 +725,26 @@ export default function HistoryScreen() {
     );
   };
 
-  return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+  const handleShowMore = useCallback(() => {
+    if (!showAllHistory) {
+      setShowAllHistory(true);
+    } else if (hasMoreWorkoutHistory) {
+      loadMoreWorkoutHistory();
+    }
+  }, [showAllHistory, hasMoreWorkoutHistory, loadMoreWorkoutHistory]);
+
+  const handleEndReached = useCallback(() => {
+    if (showAllHistory && hasMoreWorkoutHistory) {
+      loadMoreWorkoutHistory();
+    }
+  }, [showAllHistory, hasMoreWorkoutHistory, loadMoreWorkoutHistory]);
+
+  const listHeader = useMemo(() => (
+    <>
       {/* Header */}
-      <SystemPanel glowColor="#6b3fa0">
+      <SystemPanel glowColor={COLORS.accentDark}>
         <View style={styles.header}>
-          <MaterialCommunityIcons name="ghost" size={22} color="#6b3fa0" />
+          <MaterialCommunityIcons name="ghost" size={22} color={COLORS.accent} />
           <Text style={styles.headerTitle}>SHADOW ARMY</Text>
         </View>
         <Text style={styles.headerSub}>Your conquered dungeons and battle records</Text>
@@ -695,36 +767,56 @@ export default function HistoryScreen() {
       </View>
 
       {/* XP Per Day Chart */}
-      <XPBarChart workoutHistory={workoutHistory} />
+      <XPBarChart workoutHistory={chartData} />
 
       {/* Workout Time Per Day Chart */}
-      <WorkoutTimeChart workoutHistory={workoutHistory} />
+      <WorkoutTimeChart workoutHistory={chartData} />
 
-      {/* History List */}
-      {workoutHistory.length === 0 ? (
-        <View style={styles.emptyState}>
-          <MaterialCommunityIcons name="sword-cross" size={48} color={COLORS.textMuted} />
-          <Text style={styles.emptyTitle}>No Battle Records</Text>
-          <Text style={styles.emptySubtitle}>Complete your first dungeon to build your shadow army</Text>
-        </View>
-      ) : (
-        <View style={styles.historyList}>
-          <Text style={styles.listTitle}>BATTLE LOG</Text>
-          {visibleHistory.map((entry, index) => renderWorkoutItem(entry, index))}
-          {hasMore && !showAllHistory && (
-            <TouchableOpacity
-              style={styles.showMoreBtn}
-              onPress={() => setShowAllHistory(true)}
-            >
-              <Text style={styles.showMoreText}>
-                Show {workoutHistory.length - INITIAL_ITEMS} more battles
-              </Text>
-              <MaterialCommunityIcons name="chevron-down" size={18} color={COLORS.accent} />
-            </TouchableOpacity>
-          )}
-        </View>
+      {workoutHistory.length > 0 && (
+        <Text style={styles.listTitle}>BATTLE LOG</Text>
       )}
-    </ScrollView>
+    </>
+  ), [styles, animationsEnabled, totalWorkouts, currentStreak, bestStreak, workoutHistory]);
+
+  const listEmpty = useMemo(() => (
+    <View style={styles.emptyState}>
+      <MaterialCommunityIcons name="sword-cross" size={48} color={COLORS.textMuted} />
+      <Text style={styles.emptyTitle}>No Battle Records</Text>
+      <Text style={styles.emptySubtitle}>Complete your first dungeon to build your shadow army</Text>
+    </View>
+  ), [styles]);
+
+  const listFooter = useMemo(() => {
+    if (!hasMore || remainingCount <= 0) return null;
+    return (
+      <TouchableOpacity
+        style={styles.showMoreBtn}
+        onPress={handleShowMore}
+      >
+        <Text style={styles.showMoreText}>
+          Show {remainingCount} more battles
+        </Text>
+        <MaterialCommunityIcons name="chevron-down" size={18} color={COLORS.accent} />
+      </TouchableOpacity>
+    );
+  }, [hasMore, remainingCount, handleShowMore, styles]);
+
+  return (
+    <FlatList
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      data={visibleHistory}
+      keyExtractor={(item) => item.id}
+      renderItem={({ item, index }) => renderWorkoutItem(item, index)}
+      ListHeaderComponent={listHeader}
+      ListEmptyComponent={listEmpty}
+      ListFooterComponent={listFooter}
+      onEndReached={handleEndReached}
+      onEndReachedThreshold={0.4}
+      initialNumToRender={10}
+      maxToRenderPerBatch={10}
+      windowSize={5}
+    />
   );
 }
 
@@ -747,7 +839,7 @@ const makeStyles = () => StyleSheet.create({
     fontFamily: FONTS.heading,
     fontSize: FONT_SIZES.xl,
     fontWeight: '700',
-    color: '#6b3fa0',
+    color: COLORS.accent,
     letterSpacing: 3,
   },
   headerSub: {

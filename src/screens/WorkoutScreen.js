@@ -6,7 +6,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useKeepAwake } from 'expo-keep-awake';
-import { useRouter } from 'expo-router';
+import { useNavigation } from '@react-navigation/native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -57,7 +57,6 @@ function AnimatedTimerDisplay({ sharedValue, style }) {
 //   3. SparkleBurst overlay anchored to the button
 function SetButton({ index, completed, statColor, onPress }) {
   const rowStyles = useShapeStyles(makeRowStyles);
-  const scale = useSharedValue(1);
   const checkOpacity = useSharedValue(completed ? 1 : 0);
   const checkScale = useSharedValue(completed ? 1 : 0.4);
 
@@ -69,11 +68,6 @@ function SetButton({ index, completed, statColor, onPress }) {
 
   useEffect(() => {
     if (completed && !wasCompletedRef.current) {
-      // false → true transition: quick pop + settle (no bounce)
-      scale.value = withSequence(
-        withTiming(1.15, { duration: 100, easing: Easing.out(Easing.quad) }),
-        withTiming(1, { duration: 120, easing: Easing.out(Easing.quad) })
-      );
       checkOpacity.value = withTiming(1, { duration: 150 });
       checkScale.value = withTiming(1, { duration: 150, easing: Easing.out(Easing.quad) });
       setBurstKey(k => k + 1);
@@ -83,10 +77,6 @@ function SetButton({ index, completed, statColor, onPress }) {
     }
     wasCompletedRef.current = completed;
   }, [completed]);
-
-  const wrapperStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-  }));
 
   const checkStyle = useAnimatedStyle(() => ({
     opacity: checkOpacity.value,
@@ -99,7 +89,7 @@ function SetButton({ index, completed, statColor, onPress }) {
       disabled={completed}
       activeOpacity={0.7}
     >
-      <Animated.View style={wrapperStyle}>
+      <View>
         <View style={[rowStyles.setBtn, completed && { backgroundColor: statColor, borderColor: statColor }]}>
           {/* Number — fades out as check fades in */}
           {!completed && (
@@ -122,7 +112,7 @@ function SetButton({ index, completed, statColor, onPress }) {
             </View>
           )}
         </View>
-      </Animated.View>
+      </View>
     </TouchableOpacity>
   );
 }
@@ -319,10 +309,10 @@ const makeTreadmillStyles = () => StyleSheet.create({
 // ─── Inline ExerciseRow with remove button ────────────────────────────────────
 function ExerciseRow({
   exercise, completedSets = [], totalSets,
-  onCompleteSet, onRemove,
+  onCompleteSet, onRemove, onMove,
   onWeightChange, currentWeight, lastWeight, weightUnit,
   onCardioChange, currentCardio, lastCardio,
-  index,
+  index, exerciseCount,
 }) {
   const rowStyles = useShapeStyles(makeRowStyles);
   const statColor = STAT_COLORS[exercise.stat] || COLORS.primary;
@@ -337,7 +327,29 @@ function ExerciseRow({
           <MaterialCommunityIcons name={exercise.icon || 'dumbbell'} size={18} color={statColor} />
         </View>
         <View style={rowStyles.info}>
-          <Text style={[rowStyles.name, allDone && rowStyles.nameDone]}>{exercise.name}</Text>
+          <View style={rowStyles.nameLine}>
+            <Text style={[rowStyles.name, allDone && rowStyles.nameDone]}>{exercise.name}</Text>
+            <View style={rowStyles.orderControls}>
+              <TouchableOpacity
+                style={rowStyles.orderButton}
+                onPress={() => onMove(exercise.id, -1)}
+                disabled={index === 0}
+                accessibilityLabel={`Move ${exercise.name} up`}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
+                <MaterialCommunityIcons name="chevron-up" size={18} color={index === 0 ? COLORS.textMuted : COLORS.textSecondary} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={rowStyles.orderButton}
+                onPress={() => onMove(exercise.id, 1)}
+                disabled={index === exerciseCount - 1}
+                accessibilityLabel={`Move ${exercise.name} down`}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
+                <MaterialCommunityIcons name="chevron-down" size={18} color={index === exerciseCount - 1 ? COLORS.textMuted : COLORS.textSecondary} />
+              </TouchableOpacity>
+            </View>
+          </View>
           <Text style={rowStyles.meta}>
             {totalSets} sets × {exercise.repRange || `${exercise.reps} reps`} • +{exercise.baseXP} XP
           </Text>
@@ -379,16 +391,16 @@ function ExerciseRow({
           ))}
         </View>
 
-        {/* Remove button — only visible when no sets completed yet */}
-        {completedCount === 0 && (
-          <TouchableOpacity
-            style={rowStyles.removeBtn}
-            onPress={() => onRemove(exercise.id, exercise.name)}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          >
-            <MaterialCommunityIcons name="trash-can-outline" size={16} color={COLORS.danger + 'b0'} />
-          </TouchableOpacity>
-        )}
+        {/* Keep the remove-button slot reserved so checking the first set cannot shift the set row. */}
+        <TouchableOpacity
+          style={[rowStyles.removeBtn, completedCount > 0 && rowStyles.removeBtnHidden]}
+          onPress={() => onRemove(exercise.id, exercise.name)}
+          disabled={completedCount > 0}
+          accessibilityLabel={`Remove ${exercise.name}`}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <MaterialCommunityIcons name="trash-can-outline" size={16} color={COLORS.danger + 'b0'} />
+        </TouchableOpacity>
       </View>
     </View>
   );
@@ -417,10 +429,13 @@ const makeRowStyles = () => StyleSheet.create({
     marginRight: SPACING.md,
   },
   info: { flex: 1 },
+  nameLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   name: {
     fontFamily: FONTS.body, fontSize: FONT_SIZES.md,
-    fontWeight: '600', color: COLORS.textPrimary, marginBottom: 2,
+    fontWeight: '600', color: COLORS.textPrimary, marginBottom: 2, flexShrink: 1,
   },
+  orderControls: { flexDirection: 'row', alignItems: 'center', marginLeft: SPACING.xs },
+  orderButton: { paddingHorizontal: SPACING.xs },
   nameDone: { textDecorationLine: 'line-through', color: COLORS.textMuted },
   meta: { fontFamily: FONTS.body, fontSize: FONT_SIZES.xs, color: COLORS.textSecondary },
   muscle: { fontFamily: FONTS.body, fontSize: FONT_SIZES.xs, color: COLORS.textMuted, fontStyle: 'italic', marginTop: 1 },
@@ -438,6 +453,7 @@ const makeRowStyles = () => StyleSheet.create({
   // Animated check icon sits centered, fades + scales in on completion
   checkOverlay: {
     position: 'absolute',
+    left: 0, right: 0, top: 0, bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -460,6 +476,7 @@ const makeRowStyles = () => StyleSheet.create({
   },
   setNum: { fontFamily: FONTS.body, fontSize: FONT_SIZES.xs, color: COLORS.textPrimary, fontWeight: '600' },
   removeBtn: { paddingTop: SPACING.xs },
+  removeBtnHidden: { opacity: 0 },
 });
 
 // ─── Add-Exercise Modal ───────────────────────────────────────────────────────
@@ -704,7 +721,7 @@ const makeAddStyles = () => StyleSheet.create({
 // ─── Empty Workout State — floating sword icon ────────────────────────────────
 function EmptyWorkoutState() {
   const styles = useShapeStyles(makeStyles);
-  const router = useRouter();
+  const navigation = useNavigation();
   const floatY = useSharedValue(0);
 
   useEffect(() => {
@@ -736,7 +753,7 @@ function EmptyWorkoutState() {
       <Text style={styles.emptySubtitle}>Select a dungeon to start your training</Text>
       <TouchableOpacity
         style={styles.goButton}
-        onPress={() => router.push('/(tabs)/dungeons')}
+        onPress={() => navigation.navigate('Dungeons')}
         activeOpacity={0.85}
       >
         <LinearGradient
@@ -753,7 +770,7 @@ function EmptyWorkoutState() {
 
 // ─── Main WorkoutScreen ───────────────────────────────────────────────────────
 export default function WorkoutScreen() {
-  const router = useRouter();
+  const navigation = useNavigation();
   // Opt out of React Compiler — beta hoists activeWorkout.exercises past the
   // null guard below, crashing on initial render when no workout is active.
   'use no memo';
@@ -769,6 +786,7 @@ export default function WorkoutScreen() {
     cancelWorkout,
     addExerciseToWorkout,
     removeExerciseFromWorkout,
+    moveExerciseInWorkout,
   } = usePlayer();
   const styles = useShapeStyles(makeStyles);
 
@@ -852,7 +870,6 @@ export default function WorkoutScreen() {
   const toastIdRef = useRef(0);
   const [showAddModal, setShowAddModal] = useState(false);
   const [restDuration, setRestDuration] = useState(180); // 3 minutes default
-  const [restRestartKey, setRestRestartKey] = useState(0);
   const [isResting, setIsResting] = useState(false); // JS-side flag for conditional rendering
   const timerRef = useRef(null);
   const restTimerRef = useRef(null);
@@ -901,28 +918,32 @@ export default function WorkoutScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeWorkout?.startTime, notificationsEnabled]);
 
-  // Rest timer — wall-clock based, writes to shared value for UI-thread rendering.
-  // restRestartKey forces re-init even when the duration value doesn't change.
-  useEffect(() => {
-    if (restRestartKey === 0) return; // initial mount — no rest yet
+  const stopRestTimer = useCallback(() => {
+    if (restTimerRef.current) {
+      clearInterval(restTimerRef.current);
+      restTimerRef.current = null;
+    }
+    restEndTimeRef.current = null;
+    restRemainingShared.value = 0;
+    setIsResting(false);
+    NotificationManager.cancelRestNotification();
+  }, [restRemainingShared]);
 
-    const duration = restDuration;
-    restEndTimeRef.current = Date.now() + duration * 1000;
+  // Start immediately on the set tap so the display never flashes 00:00 first.
+  const startRestTimer = useCallback((duration) => {
+    if (restTimerRef.current) clearInterval(restTimerRef.current);
+    const endTime = Date.now() + duration * 1000;
+    restEndTimeRef.current = endTime;
     restRemainingShared.value = duration;
     setIsResting(true);
 
-    // Schedule push notification for when rest ends (background support)
-    if (notificationsEnabled) {
-      NotificationManager.scheduleRestNotification(duration);
-    }
+    if (notificationsEnabled) NotificationManager.scheduleRestNotification(duration);
 
     restTimerRef.current = setInterval(() => {
-      const remaining = Math.max(
-        0,
-        Math.ceil((restEndTimeRef.current - Date.now()) / 1000)
-      );
+      if (restEndTimeRef.current !== endTime) return;
+      const remaining = Math.max(0, Math.ceil((endTime - Date.now()) / 1000));
       restRemainingShared.value = remaining;
-      if (remaining <= 0) {
+      if (remaining === 0) {
         clearInterval(restTimerRef.current);
         restTimerRef.current = null;
         restEndTimeRef.current = null;
@@ -931,14 +952,11 @@ export default function WorkoutScreen() {
         NotificationManager.cancelRestNotification();
       }
     }, 250);
+  }, [notificationsEnabled, restRemainingShared]);
 
-    return () => {
-      if (restTimerRef.current) {
-        clearInterval(restTimerRef.current);
-        restTimerRef.current = null;
-      }
-    };
-  }, [restRestartKey]);
+  useEffect(() => () => {
+    if (restTimerRef.current) clearInterval(restTimerRef.current);
+  }, []);
 
   // Animated style for rest progress bar — driven by shared value on UI thread
   const restProgressStyle = useAnimatedStyle(() => {
@@ -978,15 +996,8 @@ export default function WorkoutScreen() {
     const toastId = ++toastIdRef.current;
     setToasts(prev => [...prev, { id: toastId, amount: exercise.baseXP, stat: exercise.stat }]);
 
-    // Restart rest timer — clear any existing, then bump restartKey to force useEffect re-run
-    if (restTimerRef.current) {
-      clearInterval(restTimerRef.current);
-      restTimerRef.current = null;
-    }
-    restEndTimeRef.current = null;
-    restRemainingShared.value = restDuration;
-    setRestRestartKey(k => k + 1);
-  }, [activeWorkout, completeExerciseSet, restDuration]);
+    startRestTimer(restDuration);
+  }, [activeWorkout, completeExerciseSet, restDuration, startRestTimer]);
 
   const removeToast = useCallback((id) => {
     setToasts(prev => prev.filter(t => t.id !== id));
@@ -1028,7 +1039,7 @@ export default function WorkoutScreen() {
     NotificationManager.cancelRestNotification();
     NotificationManager.cancelWorkoutNotification();
     finishWorkout();
-    router.push('/(tabs)');
+    navigation.navigate('Profile');
   };
 
   const handleCancel = () => {
@@ -1055,7 +1066,7 @@ export default function WorkoutScreen() {
             NotificationManager.cancelRestNotification();
             NotificationManager.cancelWorkoutNotification();
             cancelWorkout();
-            router.push('/(tabs)/dungeons');
+            navigation.navigate('Dungeons');
           },
         },
       ]
@@ -1109,7 +1120,7 @@ export default function WorkoutScreen() {
             <View style={styles.progressBar}>
               <View style={[styles.progressFill, { width: totalSets > 0 ? `${(totalSetsCompleted / totalSets) * 100}%` : '0%' }]}>
                 <LinearGradient
-                  colors={[COLORS.accentDark, COLORS.accent]}
+                  colors={[COLORS.successDark, COLORS.success]}
                   start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
                   style={{ flex: 1 }}
                 />
@@ -1118,42 +1129,38 @@ export default function WorkoutScreen() {
           </View>
         </SystemPanel>
 
-        {/* Rest Timer */}
-        {isResting && (
-          <View style={styles.restTimerBar}>
-            <View style={styles.restTimerContent}>
-              <MaterialCommunityIcons name="timer-sand" size={18} color={COLORS.accent} />
-              <View style={styles.restTimerTextRow}>
-                <Text style={styles.restTimerLabel}>REST  </Text>
-                <AnimatedTimerDisplay sharedValue={restRemainingShared} style={styles.restTimerText} />
-              </View>
-              <TouchableOpacity
-                onPress={() => {
-                  if (restTimerRef.current) {
-                    clearInterval(restTimerRef.current);
-                    restTimerRef.current = null;
-                  }
-                  restEndTimeRef.current = null;
-                  restRemainingShared.value = 0;
-                  setIsResting(false);
-                  NotificationManager.cancelRestNotification();
-                }}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <Text style={styles.restSkipText}>SKIP</Text>
-              </TouchableOpacity>
+        {/* Keep the timer in a stable slot so starting or resetting it never shifts the list. */}
+        <View style={styles.restTimerBar}>
+          <View style={styles.restTimerContent}>
+            <MaterialCommunityIcons name="timer-sand" size={18} color={COLORS.accent} />
+            <View style={styles.restTimerTextRow}>
+              <Text style={styles.restTimerLabel}>REST</Text>
+              {isResting
+                ? <AnimatedTimerDisplay sharedValue={restRemainingShared} style={styles.restTimerText} />
+                : <Text style={styles.restTimerText}>00:00</Text>}
             </View>
-            <View style={styles.restProgressOuter}>
-              <Animated.View
-                style={[
-                  styles.restProgressFill,
-                  restProgressStyle,
-                  restBarPulseStyle,
-                ]}
-              />
-            </View>
+            <TouchableOpacity
+              style={[!isResting && styles.restSkipHidden]}
+              disabled={!isResting}
+              accessibilityLabel="Skip rest timer"
+              onPress={() => {
+                stopRestTimer();
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text style={styles.restSkipText}>SKIP</Text>
+            </TouchableOpacity>
           </View>
-        )}
+          <View style={styles.restProgressOuter}>
+            <Animated.View
+              style={[
+                styles.restProgressFill,
+                isResting ? restProgressStyle : styles.restProgressInactive,
+                isResting && restBarPulseStyle,
+              ]}
+            />
+          </View>
+        </View>
 
         {/* Exercise List header row */}
         <View style={styles.sectionRow}>
@@ -1207,6 +1214,7 @@ export default function WorkoutScreen() {
                 totalSets={exercise.sets}
                 onCompleteSet={handleCompleteSet}
                 onRemove={handleRemoveExercise}
+                onMove={moveExerciseInWorkout}
                 onWeightChange={setExerciseWeight}
                 onCardioChange={setExerciseCardioParams}
                 currentWeight={currentWeight}
@@ -1215,6 +1223,7 @@ export default function WorkoutScreen() {
                 lastCardio={lastCardio}
                 weightUnit={weightUnit}
                 index={index}
+                exerciseCount={activeWorkout.exercises.length}
               />
             );
           })
@@ -1237,7 +1246,7 @@ export default function WorkoutScreen() {
         <View style={styles.actions}>
           <TouchableOpacity style={styles.finishButton} onPress={handleFinish}>
             <LinearGradient
-              colors={['#00c853', '#00e676']}
+              colors={[COLORS.successDark, COLORS.success]}
               start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
               style={styles.actionGradient}
             >
@@ -1248,7 +1257,7 @@ export default function WorkoutScreen() {
 
           <TouchableOpacity
             style={styles.stretchButton}
-            onPress={() => router.push('/stretching')}
+            onPress={() => navigation.navigate('Stretching')}
           >
             <View style={styles.stretchButtonInner}>
               <MaterialCommunityIcons name="yoga" size={18} color={COLORS.accent} />
@@ -1443,6 +1452,7 @@ const makeStyles = () => StyleSheet.create({
     alignItems: 'center',
     flex: 1,
     marginLeft: SPACING.sm,
+    gap: SPACING.sm,
   },
   restTimerLabel: {
     fontFamily: FONTS.heading,
@@ -1481,6 +1491,8 @@ const makeStyles = () => StyleSheet.create({
     borderRadius: BORDER_RADIUS.round,
     // backgroundColor is driven by interpolateColor in restProgressStyle (UI thread)
   },
+  restProgressInactive: { width: 0 },
+  restSkipHidden: { opacity: 0 },
   restConfigRow: {
     flexDirection: 'row',
     alignItems: 'center',
